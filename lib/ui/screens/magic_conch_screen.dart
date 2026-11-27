@@ -13,6 +13,11 @@ const _mediaActionsChannel = MethodChannel(
   'dev.memesearcher.meme_searcher/media_actions',
 );
 
+bool windowsConchAudioForeground(Map? state) =>
+    state?['foreground'] == true &&
+    state?['visible'] == true &&
+    state?['minimized'] != true;
+
 class MagicConchScreen extends StatefulWidget {
   const MagicConchScreen({super.key});
 
@@ -24,6 +29,10 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
   final _windowsController = Platform.isAndroid ? null : WebviewController();
   MethodChannel? _androidChannel;
   StreamSubscription<LoadingState>? _loading;
+  Timer? _windowsFocusTimer;
+  bool _windowsFocusInFlight = false;
+  bool _windowsFocusForcePending = false;
+  bool? _lastWindowsForeground;
   Timer? _diagnosticTimer;
   int _diagnosticSamples = 0;
   bool _diagnosticPollInFlight = false;
@@ -37,6 +46,13 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (_) => unawaited(_syncAudioFocus()),
     );
+    if (Platform.isWindows) {
+      _windowsFocusTimer = Timer.periodic(
+        const Duration(milliseconds: 200),
+        (_) => unawaited(_syncAudioFocus()),
+      );
+      unawaited(_syncAudioFocus());
+    }
     if (_diagnosticsPath != null) {
       unawaited(_writeAudioDiagnostics());
       _diagnosticTimer = Timer.periodic(
@@ -146,24 +162,63 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
     unawaited(_syncAudioFocus());
   }
 
-  Future<void> _syncAudioFocus() async {
+  Future<void> _syncAudioFocus({bool force = false}) async {
     if (!mounted) return;
-    final foreground =
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     final android = _androidChannel;
-    final windows = _windowsController;
-    try {
-      if (android != null) {
+    if (android != null) {
+      final foreground =
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      try {
         await android.invokeMethod<void>('setForeground', foreground);
-      } else if (windows != null && windows.value.isInitialized) {
-        await windows.executeScript(
-          'window.__memeConchAudio?.setForeground($foreground)',
-        );
+      } on MissingPluginException {
+        // The platform view may have been removed during a lifecycle transition.
+      } on PlatformException {
+        // A navigation can replace the document while the script is in flight.
       }
+      return;
+    }
+    if (!Platform.isWindows) return;
+    if (_windowsFocusInFlight) {
+      _windowsFocusForcePending |= force;
+      return;
+    }
+    _windowsFocusInFlight = true;
+    try {
+      final state = await _mediaActionsChannel.invokeMapMethod<String, dynamic>(
+        'getConchAudioHostState',
+      );
+      final foreground = windowsConchAudioForeground(state);
+      await _deliverWindowsAudioFocus(foreground, force: force);
     } on MissingPluginException {
-      // The platform view may have been removed during a lifecycle transition.
+      await _deliverWindowsAudioFocus(false, force: force);
     } on PlatformException {
-      // A navigation can replace the document while the script is in flight.
+      await _deliverWindowsAudioFocus(false, force: force);
+    } finally {
+      _windowsFocusInFlight = false;
+      if (_windowsFocusForcePending && mounted) {
+        _windowsFocusForcePending = false;
+        unawaited(_syncAudioFocus(force: true));
+      }
+    }
+  }
+
+  Future<void> _deliverWindowsAudioFocus(
+    bool foreground, {
+    bool force = false,
+  }) async {
+    final windows = _windowsController;
+    if (!mounted || windows == null || !windows.value.isInitialized) return;
+    if (!force && _lastWindowsForeground == foreground) return;
+    try {
+      final delivered = await windows.executeScript(
+        'Boolean(window.__memeConchAudio && '
+        '(window.__memeConchAudio.setForeground($foreground), true))',
+      );
+      if (mounted && delivered == true) _lastWindowsForeground = foreground;
+    } on MissingPluginException {
+      // The controller can be disposed while a native focus read is in flight.
+    } on PlatformException {
+      // A reload can replace the document before its focus state is delivered.
     }
   }
 
@@ -190,7 +245,7 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
     if (!mounted) return false;
     _loading = controller.loadingState.listen((state) {
       if (state == LoadingState.navigationCompleted) {
-        unawaited(_syncAudioFocus());
+        unawaited(_syncAudioFocus(force: true));
       }
     });
     await controller.addVirtualHostNameMapping(
@@ -206,8 +261,11 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _windowsFocusTimer?.cancel();
+    _windowsFocusForcePending = false;
     _diagnosticTimer?.cancel();
     unawaited(_loading?.cancel());
+    unawaited(_deliverWindowsAudioFocus(false, force: true));
     unawaited(_windowsController?.dispose());
     super.dispose();
   }
