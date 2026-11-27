@@ -20,6 +20,8 @@ void main() {
         isNotEmpty,
         reason: 'A separate test WebView profile is required to preserve real daily state.',
       );
+      // Isolated playback/quota regression only. Normal EXE foreground and
+      // actual Windows output are verified separately, without this override.
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: MagicConchScreen())),
@@ -53,7 +55,7 @@ void main() {
           r'''({ui:window.__conch?.ui,hidden:document.hidden,
         canPlay:window.__memeConchAudio?.canPlay,pending:window.__memeConchWillow?.pending,
         status:window.__memeConchWillow?.debugState?.(),
-        frameSrc:window.__memeConchWillow?.frame?.src,YTReady:Boolean(window.YT?.Player),
+        audioSrc:window.__memeConchWillow?.element?.currentSrc,
         daily:localStorage.getItem('willow:daily'),diagnostics:window.__memeConchWillow?.diagnostics})''',
         );
         report['timeout'] = diagnostic;
@@ -74,15 +76,14 @@ void main() {
       );
       const snapshot = r'''(() => {
       const w = window.__memeConchWillow;
-      const p = w?.player;
       const d=w?.debugState?.() ?? {};
       let state=({playing:1,paused:2,ended:0,buffering:3,cued:5})[d.playerState] ?? null;
       let time=d.currentTime ?? null, muted=d.isMuted ?? d.muted ?? null, volume=d.volume ?? null;
-      try {if(p){state=p.getPlayerState?.();time=p.getCurrentTime?.();muted=p.isMuted?.();volume=p.getVolume?.();}} catch (_) {}
       return {ui:window.__conch?.ui, hidden:document.hidden, visibility:document.visibilityState,
         canPlay:window.__memeConchAudio?.canPlay,pending:w?.pending,
         status:w?.status,playerState:state,currentTime:time,muted,volume,
-        frameSrc:w?.frame?.src,daily:localStorage.getItem('willow:daily'),
+        source:d.source, ready:d.ready, playLatencyMs:d.playLatencyMs,
+        audioSrc:w?.element?.currentSrc,daily:localStorage.getItem('willow:daily'),
         requests:window.__conch?.requests?.length,diagnostics:d};
     })()''';
       report['loaded'] = await js(snapshot);
@@ -92,12 +93,25 @@ void main() {
       await js("window.__conch.switchTo('willow');true");
       const playing =
           'Boolean(window.__memeConchWillow?.debugState?.()?.playerState === "playing" && typeof window.__memeConchWillow.debugState().isMuted === "boolean" && typeof window.__memeConchWillow.debugState().volume === "number")';
-      await waitJs(playing, seconds: 60);
+      await waitJs(playing, seconds: 10);
       final initial = await js(snapshot) as Map;
       report['firstEntry'] = initial;
       expect(initial['daily'], isNull);
       expect(initial['requests'], 0);
       expect(initial['playerState'], 1);
+      expect(initial['source'], 'local');
+      expect(initial['ready'], true);
+      expect(
+        initial['audioSrc'],
+        'https://conch.example/assets/audio/willow-jingle.wav',
+      );
+      expect(initial['playLatencyMs'], lessThan(1000));
+      expect(
+        await js(
+          'performance.getEntriesByType("resource").filter(r => /^https?:/.test(r.name) && new URL(r.name).origin !== location.origin).length',
+        ),
+        0,
+      );
       expect(initial['muted'], false);
       expect((initial['volume'] as num), greaterThan(0));
       await tester.runAsync(
@@ -112,13 +126,13 @@ void main() {
       expect(advanced['daily'], isNull);
 
       await js("window.__conch.switchTo('conch');true");
-      expect(await js('window.__memeConchWillow?.frame == null'), true);
+      expect(await js('window.__memeConchWillow.element.paused'), true);
       const spent =
           r'''(() => {const d=new Date(); const p=n=>String(n).padStart(2,'0');
       const value=JSON.stringify({date:`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`,wish:'isolated verification',text:'already spent',reaction:'granted'});
       localStorage.setItem('willow:daily',value);window.__conch.switchTo('willow');return value;})()''';
       final savedSpent = await js(spent);
-      await waitJs(playing, seconds: 60);
+      await waitJs(playing, seconds: 10);
       report['alreadySpentEntry'] = await js(snapshot);
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
       expect(await js('window.__conch.requests.length'), 0);
@@ -134,14 +148,14 @@ void main() {
         () => reloaded.future.timeout(const Duration(seconds: 25)),
       );
       await loading.cancel();
-      await waitJs(playing, seconds: 60);
+      await waitJs(playing, seconds: 10);
       report['spentAfterReload'] = await js(snapshot);
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       await tester.pump(const Duration(milliseconds: 250));
       await waitJs(
-        '!window.__memeConchAudio.canPlay && !window.__memeConchWillow?.frame',
+        '!window.__memeConchAudio.canPlay && window.__memeConchWillow.element.paused',
         seconds: 10,
       );
       report['background'] = await js(snapshot);
@@ -157,7 +171,7 @@ void main() {
         () => Future<void>.delayed(const Duration(seconds: 1)),
       );
       report['mutedEntry'] = await js(snapshot);
-      expect(await js('window.__memeConchWillow?.frame == null'), true);
+      expect(await js('window.__memeConchWillow.element.paused'), true);
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
       report['status'] = 'pass';
       final out = Platform.environment['WILLOW_RUNTIME_REPORT'];
