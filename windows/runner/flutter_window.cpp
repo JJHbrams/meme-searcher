@@ -130,6 +130,28 @@ flutter::EncodableMap Success(const char* mode, const char* message) {
           {flutter::EncodableValue("message"), flutter::EncodableValue(message)}};
 }
 
+bool IsWindowOrOwnedChild(HWND root, HWND candidate) {
+  if (!root || !candidate) return false;
+  if (root == candidate || IsChild(root, candidate)) return true;
+  for (HWND owner = GetWindow(candidate, GW_OWNER); owner;
+       owner = GetWindow(owner, GW_OWNER)) {
+    if (owner == root) return true;
+  }
+  return false;
+}
+
+flutter::EncodableMap ConchAudioHostState(HWND window) {
+  const HWND foreground = GetForegroundWindow();
+  return {
+      {flutter::EncodableValue("foreground"),
+       flutter::EncodableValue(IsWindowOrOwnedChild(window, foreground))},
+      {flutter::EncodableValue("visible"),
+       flutter::EncodableValue(window && IsWindowVisible(window) != FALSE)},
+      {flutter::EncodableValue("minimized"),
+       flutter::EncodableValue(window && IsIconic(window) != FALSE)},
+  };
+}
+
 struct DecodedImage {
   UINT width = 0;
   UINT height = 0;
@@ -571,6 +593,10 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           result->Success();
+          return;
+        }
+        if (call.method_name() == "getConchAudioHostState") {
+          result->Success(ConchAudioHostState(GetHandle()));
           return;
         }
         const HWND owner = flutter_controller_ && flutter_controller_->view()
