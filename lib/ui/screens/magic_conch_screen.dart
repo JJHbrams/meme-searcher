@@ -73,6 +73,10 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
       throw StateError('Missing bundled Magical Conch app');
     }
     if (!mounted) return false;
+    await WebviewController.initializeEnvironment(
+      additionalArguments: '--autoplay-policy=no-user-gesture-required',
+    );
+    if (!mounted) return false;
     await controller.initialize();
     if (!mounted) return false;
     _webMessages = controller.webMessage.listen((message) {
