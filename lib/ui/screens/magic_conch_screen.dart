@@ -24,7 +24,6 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
   final _windowsController = Platform.isAndroid ? null : WebviewController();
   MethodChannel? _androidChannel;
   StreamSubscription<LoadingState>? _loading;
-  StreamSubscription<dynamic>? _webMessages;
   Timer? _diagnosticTimer;
   int _diagnosticSamples = 0;
   bool _diagnosticPollInFlight = false;
@@ -88,7 +87,9 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
               isMuted: state?.isMuted ?? null,
               volume: state?.volume ?? null,
               status: state?.status ?? null,
-              hasFrame: Boolean(willow?.frame),
+              source: state?.source ?? null,
+              ready: state?.ready ?? null,
+              playLatencyMs: state?.playLatencyMs ?? null,
             };
           })()''');
       }
@@ -134,7 +135,9 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
       'isMuted': select('isMuted'),
       'volume': select('volume'),
       'status': select('status'),
-      'hasFrame': select('hasFrame'),
+      'source': select('source'),
+      'ready': select('ready'),
+      'playLatencyMs': select('playLatencyMs'),
     };
   }
 
@@ -185,16 +188,6 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
     if (!mounted) return false;
     await controller.initialize();
     if (!mounted) return false;
-    _webMessages = controller.webMessage.listen((message) {
-      if (message is Map && message['type'] == 'openWillowJingle') {
-        unawaited(
-          launchUrl(
-            Uri.parse('https://www.youtube.com/watch?v=f5v2xcBNNic'),
-            mode: LaunchMode.externalApplication,
-          ),
-        );
-      }
-    });
     _loading = controller.loadingState.listen((state) {
       if (state == LoadingState.navigationCompleted) {
         unawaited(_syncAudioFocus());
@@ -215,7 +208,6 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
     _lifecycle.dispose();
     _diagnosticTimer?.cancel();
     unawaited(_loading?.cancel());
-    unawaited(_webMessages?.cancel());
     unawaited(_windowsController?.dispose());
     super.dispose();
   }

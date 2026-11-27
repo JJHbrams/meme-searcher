@@ -39,94 +39,125 @@
   });
   window.__memeConchAudio = audio;
 
-  // Load the selected YouTube video when Willow opens. The Conch view does
-  // not contact the player until then.
   willowJingle = {
-    panel: null,
-    frame: null,
+    element: null,
     pending: false,
     playerState: "idle",
     currentTime: 0,
-    isMuted: null,
-    volume: null,
-    status: "idle",
+    isMuted: false,
+    volume: 1,
+    status: "preloading",
+    source: "local",
+    ready: false,
+    playRequestedAt: null,
+    playLatencyMs: null,
+    generation: 0,
+    activeGeneration: null,
+    ensure() {
+      if (this.element) return;
+      const element = new Audio("/assets/audio/willow-jingle.wav");
+      element.preload = "auto";
+      element.addEventListener("canplay", () => {
+        this.ready = true;
+        if (this.playerState === "idle" || this.playerState === "stopped") {
+          this.status = "ready";
+        }
+      });
+      element.addEventListener("playing", () => {
+        if (this.activeGeneration === this.generation) {
+          this.playerState = "playing";
+          this.status = "playing";
+          if (this.playRequestedAt !== null) {
+            this.playLatencyMs = Date.now() - this.playRequestedAt;
+          }
+        }
+      });
+      element.addEventListener("timeupdate", () => {
+        if (this.activeGeneration === this.generation) {
+          this.currentTime = element.currentTime;
+        }
+      });
+      element.addEventListener("ended", () => {
+        if (this.activeGeneration === this.generation) {
+          this.activeGeneration = null;
+          this.playerState = "ended";
+          this.status = "ended";
+        }
+      });
+      element.addEventListener("error", () => {
+        if (
+          this.activeGeneration === null ||
+          this.activeGeneration === this.generation
+        ) {
+          this.activeGeneration = null;
+          this.pending = false;
+          this.playerState = "error";
+          this.status = "error";
+        }
+      });
+      this.element = element;
+      element.load();
+    },
     play() {
       this.pending = true;
-      if (!audio.canPlay) return;
-      this.pending = false;
+      this.playRequestedAt = Date.now();
+      this.playLatencyMs = null;
       this.ensure();
-      this.panel.hidden = false;
-      if (!this.frame.src) {
-        this.frame.src =
-          "https://www.youtube.com/embed/f5v2xcBNNic?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=https%3A%2F%2Fconch.example";
+      if (!audio.canPlay) {
+        this.status = "queued";
+        return;
       }
+      const generation = ++this.generation;
+      this.pending = false;
+      this.activeGeneration = generation;
+      this.currentTime = 0;
+      this.playerState = "starting";
+      this.status = "starting";
+      this.element.currentTime = 0;
+      const started = this.element.play();
+      Promise.resolve(started).then(
+        () => {
+          if (this.generation !== generation) return;
+          if (!audio.canPlay) {
+            this.element.pause();
+          }
+        },
+        () => {
+          if (this.generation === generation) {
+            this.activeGeneration = null;
+            this.playerState = "error";
+            this.status = "play-rejected";
+          }
+        },
+      );
     },
     stop() {
+      this.generation += 1;
+      this.activeGeneration = null;
       this.pending = false;
-      this.playerState = "stopped";
+      if (this.element) {
+        this.element.pause();
+        this.element.currentTime = 0;
+      }
       this.currentTime = 0;
-      this.isMuted = null;
-      this.volume = null;
+      this.playerState = "stopped";
       this.status = "stopped";
-      // Remove the document so playback stops even if navigation is blocked.
-      this.panel?.remove();
-      this.panel = null;
-      this.frame = null;
-    },
-    ensure() {
-      if (this.frame) return;
-      const panel = document.createElement("section");
-      panel.className = "willow-jingle";
-      panel.hidden = true;
-      panel.innerHTML = [
-        '<div class="willow-jingle-heading"><p>♪ One Wish Willow Jingle</p><button type="button" aria-label="윌로우 음악 닫기">닫기</button></div>',
-        '<iframe title="One Wish Willow Jingle (official YouTube player)" allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>',
-        '<a href="https://www.youtube.com/watch?v=f5v2xcBNNic">YouTube에서 열기</a>',
-      ].join("");
-      document.body.append(panel);
-      this.panel = panel;
-      this.frame = panel.querySelector("iframe");
-      this.frame.id = "willow-jingle-player";
-      this.frame.addEventListener("load", () => {
-        this.frame.contentWindow?.postMessage(
-          JSON.stringify({ event: "listening", id: this.frame.id, channel: "widget" }),
-          "https://www.youtube.com",
-        );
-        this.frame.contentWindow?.postMessage(
-          JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
-          "https://www.youtube.com",
-        );
-      });
-      panel.querySelector("button").addEventListener("click", () => this.stop());
-      panel.querySelector("a").addEventListener("click", (event) => {
-        const bridge = window.chrome?.webview;
-        if (!bridge) return;
-        event.preventDefault();
-        bridge.postMessage({ type: "openWillowJingle" });
-      });
     },
     debugState() {
-      return { canPlay: audio.canPlay, currentTime: this.currentTime, isMuted: this.isMuted, pending: this.pending, playerState: this.playerState, status: this.status, volume: this.volume };
+      return {
+        canPlay: audio.canPlay,
+        currentTime: this.element?.currentTime ?? this.currentTime,
+        isMuted: this.element?.muted ?? this.isMuted,
+        pending: this.pending,
+        playerState: this.playerState,
+        playLatencyMs: this.playLatencyMs,
+        ready: this.ready,
+        source: this.source,
+        status: this.status,
+        volume: this.element?.volume ?? this.volume,
+      };
     },
   };
-  window.addEventListener("message", (event) => {
-    if (event.origin !== "https://www.youtube.com" || event.source !== willowJingle.frame?.contentWindow) return;
-    let message;
-    try { message = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (_) { return; }
-    const info = message?.info;
-    if (typeof info?.currentTime === "number") willowJingle.currentTime = info.currentTime;
-    if (typeof info?.muted === "boolean") willowJingle.isMuted = info.muted;
-    if (typeof info?.volume === "number") willowJingle.volume = info.volume;
-    const state = message?.event === "onStateChange" ? info : info?.playerState;
-    if (state === 1) willowJingle.playerState = "playing";
-    else if (state === 2) willowJingle.playerState = "paused";
-    else if (state === 0) willowJingle.playerState = "ended";
-    else if (state === 3) willowJingle.playerState = "buffering";
-    else if (state === 5) willowJingle.playerState = "cued";
-    else if (message?.event === "onAutoplayBlocked") willowJingle.playerState = "autoplay-blocked";
-    if (message?.event === "onReady") willowJingle.status = "ready";
-    else if (message?.event === "onError") willowJingle.status = `error:${info}`;
-    else willowJingle.status = willowJingle.playerState;
-  });
+  willowJingle.ensure();
   window.__memeConchWillow = willowJingle;
 })();
