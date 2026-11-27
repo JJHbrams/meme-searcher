@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,9 +21,38 @@ void main() {
         isNotEmpty,
         reason: 'A separate test WebView profile is required to preserve real daily state.',
       );
-      // Isolated playback/quota regression only. Normal EXE foreground and
-      // actual Windows output are verified separately, without this override.
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      // Controlled native-host regression. Reproduce WebView focus with Flutter
+      // inactive; actual normal EXE foreground/output is verified separately.
+      var hostForeground = true;
+      var hostVisible = true;
+      var hostMinimized = false;
+      Completer<void>? nextHostReadGate;
+      Completer<void>? nextHostReadStarted;
+      const hostChannel = MethodChannel(
+        'dev.memesearcher.meme_searcher/media_actions',
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hostChannel, (call) async {
+            if (call.method == 'getConchAudioHostState') {
+              final gate = nextHostReadGate;
+              if (gate != null) {
+                nextHostReadGate = null;
+                nextHostReadStarted?.complete();
+                await gate.future;
+              }
+              return {
+                'foreground': hostForeground,
+                'visible': hostVisible,
+                'minimized': hostMinimized,
+              };
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(hostChannel, null);
+      });
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: MagicConchScreen())),
       );
@@ -32,9 +62,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 150));
       }
       expect(find.byType(Webview), findsOneWidget);
-      final controller = tester
-          .widget<Webview>(find.byType(Webview))
-          .controller;
+      var controller = tester.widget<Webview>(find.byType(Webview)).controller;
       Future<dynamic> js(String script) =>
           tester.runAsync(() => controller.executeScript(script));
       final report = <String, dynamic>{};
@@ -87,6 +115,8 @@ void main() {
         requests:window.__conch?.requests?.length,diagnostics:d};
     })()''';
       report['loaded'] = await js(snapshot);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 250));
       await js(
         "window.__conch.switchTo('conch');localStorage.removeItem('willow:daily');if(document.querySelector('.mute-toggle').getAttribute('aria-pressed')==='true')document.querySelector('.mute-toggle').click();true",
       );
@@ -96,6 +126,9 @@ void main() {
       await waitJs(playing, seconds: 10);
       final initial = await js(snapshot) as Map;
       report['firstEntry'] = initial;
+      report['hostStateControlled'] = true;
+      report['flutterLifecycleAtEntry'] = binding.lifecycleState?.name;
+      expect(binding.lifecycleState, AppLifecycleState.inactive);
       expect(initial['daily'], isNull);
       expect(initial['requests'], 0);
       expect(initial['playerState'], 1);
@@ -143,16 +176,26 @@ void main() {
           reloaded.complete();
         }
       });
+      // Hold a focus read across navigationCompleted to exercise forced-refresh
+      // queuing even when the previously delivered foreground value was true.
+      final hostReadGate = Completer<void>();
+      final hostReadStarted = Completer<void>();
+      nextHostReadGate = hostReadGate;
+      nextHostReadStarted = hostReadStarted;
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(hostReadStarted.isCompleted, true);
       await tester.runAsync(() => controller.reload());
       await tester.runAsync(
         () => reloaded.future.timeout(const Duration(seconds: 25)),
       );
       await loading.cancel();
+      hostReadGate.complete();
       await waitJs(playing, seconds: 10);
       report['spentAfterReload'] = await js(snapshot);
+      report['reloadedDuringNativeRead'] = true;
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      // A Windows focus change must stop playback without a Flutter callback.
+      hostForeground = false;
       await tester.pump(const Duration(milliseconds: 250));
       await waitJs(
         '!window.__memeConchAudio.canPlay && window.__memeConchWillow.element.paused',
@@ -160,8 +203,7 @@ void main() {
       );
       report['background'] = await js(snapshot);
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      hostForeground = true;
       await tester.pump(const Duration(milliseconds: 250));
       await js("window.__conch.switchTo('conch');true");
       await js(
@@ -173,6 +215,46 @@ void main() {
       report['mutedEntry'] = await js(snapshot);
       expect(await js('window.__memeConchWillow.element.paused'), true);
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
+      await js("document.querySelector('.mute-toggle').click();true");
+      // Parent main-tab exit disposes this screen; reentry restores Willow.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: MagicConchScreen())),
+      );
+      final reentryUntil = DateTime.now().add(const Duration(seconds: 15));
+      while (find.byType(Webview).evaluate().isEmpty &&
+          DateTime.now().isBefore(reentryUntil)) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(find.byType(Webview), findsOneWidget);
+      controller = tester.widget<Webview>(find.byType(Webview)).controller;
+      await waitJs(playing, seconds: 10);
+      report['parentReentry'] = await js(snapshot);
+      expect(await js('window.__conch.ui'), 'willow');
+      expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
+      expect(await js('window.__conch.requests.length'), 0);
+      hostMinimized = true;
+      await waitJs(
+        '!window.__memeConchAudio.canPlay && window.__memeConchWillow.element.paused',
+        seconds: 5,
+      );
+      report['minimized'] = await js(snapshot);
+      hostMinimized = false;
+      await waitJs('window.__memeConchAudio.canPlay', seconds: 5);
+      await js(
+        "window.__conch.switchTo('conch');window.__conch.switchTo('willow');true",
+      );
+      await waitJs(playing, seconds: 5);
+      // An owned/tray foreground window is insufficient if the app is hidden.
+      hostVisible = false;
+      await waitJs(
+        '!window.__memeConchAudio.canPlay && window.__memeConchWillow.element.paused',
+        seconds: 5,
+      );
+      report['hiddenOwnedWindow'] = await js(snapshot);
       report['status'] = 'pass';
       final out = Platform.environment['WILLOW_RUNTIME_REPORT'];
       if (out != null) {

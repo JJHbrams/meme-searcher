@@ -13,7 +13,7 @@ const _mediaActionsChannel = MethodChannel(
   'dev.memesearcher.meme_searcher/media_actions',
 );
 
-bool windowsConchAudioForeground(Map? state) =>
+bool _windowsConchAudioForeground(Map? state) =>
     state?['foreground'] == true &&
     state?['visible'] == true &&
     state?['minimized'] != true;
@@ -187,7 +187,7 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
       final state = await _mediaActionsChannel.invokeMapMethod<String, dynamic>(
         'getConchAudioHostState',
       );
-      final foreground = windowsConchAudioForeground(state);
+      final foreground = _windowsConchAudioForeground(state);
       await _deliverWindowsAudioFocus(foreground, force: force);
     } on MissingPluginException {
       await _deliverWindowsAudioFocus(false, force: force);
