@@ -59,10 +59,11 @@ void main() {
         report['timeout'] = diagnostic;
         report['status'] = 'failed';
         final out = Platform.environment['WILLOW_RUNTIME_REPORT'];
-        if (out != null)
+        if (out != null) {
           await File(
             out,
           ).writeAsString(const JsonEncoder.withIndent('  ').convert(report));
+        }
         // ignore: avoid_print
         print('WILLOW_TIMEOUT ${jsonEncode(diagnostic)}');
         fail('Timed out waiting for native WebView condition: $script');
@@ -123,8 +124,10 @@ void main() {
       expect(await js('window.__conch.requests.length'), 0);
       final reloaded = Completer<void>();
       final loading = controller.loadingState.listen((state) {
-        if (state == LoadingState.navigationCompleted && !reloaded.isCompleted)
+        if (state == LoadingState.navigationCompleted &&
+            !reloaded.isCompleted) {
           reloaded.complete();
+        }
       });
       await tester.runAsync(() => controller.reload());
       await tester.runAsync(
@@ -158,9 +161,10 @@ void main() {
       expect(await js("localStorage.getItem('willow:daily')"), savedSpent);
       report['status'] = 'pass';
       final out = Platform.environment['WILLOW_RUNTIME_REPORT'];
-      if (out != null)
+      if (out != null) {
         await File(out)
             .writeAsString(const JsonEncoder.withIndent('  ').convert(report));
+      }
       // Operational summary only; no web content, cookies, tokens or audio bytes.
       // ignore: avoid_print
       print(
