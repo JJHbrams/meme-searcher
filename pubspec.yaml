@@ -70,6 +70,7 @@ flutter:
     - assets/meme-signatures.json
     - assets/magical_conch/index.html
     - assets/magical_conch/assets/
+    - assets/magical_conch/assets/audio/
     - assets/magical_conch/assets/conch/
 
   # To add assets to your application, add an assets section, like this:
