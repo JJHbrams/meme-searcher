@@ -81,6 +81,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Windows 표시는 BSD 3-Clause의 [webview_flutter_windows](https://pub.dev/packages/webview_flutter_windows)와 Microsoft WebView2를 사용합니다. 플러그인 라이선스는 Flutter 라이선스 번들에, WebView2 SDK의 라이선스 및 고지는 배포본의 `data/licenses/webview2/`에 포함됩니다.
 
+원 위시 윌로우의 진입 음원 `willow-jingle.wav`는 Spoonoffthetable이 게시한 [24 - One Wish Willow Jingle (OBSESSION)](https://www.youtube.com/watch?v=f5v2xcBNNic)의 오디오를 PCM WAV로 변환한 파일입니다. 원본 길이와 채널을 유지했으며, 출처·변환 정보와 체크섬은 같은 폴더의 `willow-jingle.source.json`에 기록되어 있습니다. 음원의 권리는 원 권리자에게 있습니다.
+
 ### 검색 예시
 
 - `approved-knuckles-tenor.gif`: <https://tenor.com/view/knuckles-knuckles-the-echidna-approved-knuckles-approved-knuckles-approve-gif-7865806417645174166>
