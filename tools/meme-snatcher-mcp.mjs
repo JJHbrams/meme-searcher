@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const seedDirectory = fileURLToPath(new URL('../assets/seed-assets/', import.meta.url));
 const instructions = [
   'If the user asks to see, get, or find a meme or reaction GIF, set tone=requested and omit scope or use scope=auto. A broad reaction such as “우는 짤” is already a meme request. Auto searches the drawer first and then the Meme Snatcher app’s web search on a miss. Use it on the first call without asking the user to repeat the request or to enable web search.',
-  'Treat a recognizable meme quote or known meme alias in a clearly casual exchange as an affirmative cue, even without an explicit request to find a meme. A clear light milestone (playful approval, passing, joining in, or a clever breakthrough) can also be a cue. Make exactly one unprompted call with tone=casual and scope=local, using the exact quoted phrase or known alias. Do not force a random result; if there is no suitable local match, continue the reply normally without mentioning the miss.',
+  'A recognizable meme quote or alias in a casual exchange is a cue to consider a reply meme. Pick the reaction you would send back to the situation, such as playful approval, mock surprise, or a light comeback. When it adds to the exchange, make one call with tone=casual and use one short reaction label as the query, such as “인정” for approval or “놀람” for surprise.',
+  'For casual reactions, skip the meme the user already used, including variants of the same quote or punchline. If no candidate adds a reply, continue in text without mentioning the search. Use the quoted line or alias as the query when the user explicitly asks for its meme.',
   'Local is the default for casual reactions. Use scope=auto for a specific scene that clearly fits and genuinely requires looking beyond the drawer. Use scope=web when the user asks for web results.',
   'Skip this tool for formal, sensitive, external-facing professional, technical, explanatory, or routine task replies, even if a matching keyword appears.',
   'Search for the scene or reaction in a few words. For “우는 짤” use query=우는. For “우는 움짤” use query=우는 and format=gif.',
@@ -34,7 +35,7 @@ const tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      query: { type: 'string', minLength: 1, maxLength: 160, description: 'A specific reaction or meme alias, such as approval, 지금 간다, or breakthrough.' },
+      query: { type: 'string', minLength: 1, maxLength: 160, description: 'For casual, give the reaction you want to send back as one label, such as 인정 or 놀람. For requested, give the requested reaction, scene, quote, or alias.' },
       tone: { type: 'string', enum: ['casual', 'requested', 'formal', 'sensitive'], description: 'Use requested for any user request for a meme, including a general reaction. Use casual if you are suggesting a meme unprompted.' },
       format: { type: 'string', enum: ['any', 'image', 'gif'], description: 'Choose image for stills and gif for animated GIFs. The default is any.' },
       scope: { type: 'string', enum: ['local', 'auto', 'web'], description: 'For requested, omit this or use auto to try the drawer and then the app’s web search. Use local if the user wants the drawer only. Use web to search the app’s web mode directly. Omission with casual searches the drawer only.' },
