@@ -30,6 +30,7 @@ class QueryPlan {
     this.googleRecentDays,
     this.searchedAt,
     this.relaxedDialogue = false,
+    this.literalNaverRetry = false,
   });
 
   final String original;
@@ -51,6 +52,7 @@ class QueryPlan {
   final int? googleRecentDays;
   final DateTime? searchedAt;
   final bool relaxedDialogue;
+  final bool literalNaverRetry;
 
   String get naverQuery => alternateNaverQuery ?? providerQuery;
   bool get isKorean => RegExp(r'[가-힣]').hasMatch(words);
@@ -92,7 +94,7 @@ class QueryPlanner {
 
   final MemeCatalog catalog;
 
-  QueryPlan? retryDialogue(QueryPlan plan) {
+  QueryPlan? retryDialogue(QueryPlan plan, {bool naverHadNoMatches = false}) {
     final intent = plan.memeIntent;
     if (intent == null || intent.profile != null) return null;
     final quotedAnchor = _quotedAnchor(plan.words);
@@ -106,6 +108,14 @@ class QueryPlanner {
       ...plan.tagTerms,
       if (plan.tagIds.contains('arona')) '블루 아카이브',
     ];
+    final literalNaverQuery = _providerQuery([
+      plan.words,
+      ...additional,
+    ], plan.filter);
+    final literalNaverRetry =
+        naverHadNoMatches &&
+        intent.isUnregisteredKoreanDialogue &&
+        literalNaverQuery != plan.naverQuery;
     return QueryPlan(
       original: plan.original,
       words: plan.words,
@@ -120,15 +130,18 @@ class QueryPlanner {
         addDefaultMemeCue(anchor, koreanCue: '밈'),
         ...additional,
       ], plan.filter),
-      alternateNaverQuery: _providerQuery([
-        addDefaultMemeCue(anchor),
-        ...additional,
-      ], plan.filter),
+      alternateNaverQuery: literalNaverRetry
+          ? literalNaverQuery
+          : _providerQuery([
+              addDefaultMemeCue(anchor),
+              ...additional,
+            ], plan.filter),
       filter: plan.filter,
       similar: plan.similar,
       memeIntent: plan.memeIntent,
       searchedAt: plan.searchedAt,
       relaxedDialogue: true,
+      literalNaverRetry: literalNaverRetry,
     );
   }
 

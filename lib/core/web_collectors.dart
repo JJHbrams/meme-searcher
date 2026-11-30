@@ -354,7 +354,13 @@ class NaverImageCollector {
 enum _ConceptMatch { exact, dialogue, none }
 
 _ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
+  final intent = plan.memeIntent;
   if (plan.relaxedDialogue) {
+    if (plan.literalNaverRetry &&
+        intent?.matchesExactDialogue(asset) != true &&
+        intent?.acceptsDialogueFallback(asset) != true) {
+      return _ConceptMatch.none;
+    }
     return plan.matchesRelaxedWebResult(asset)
         ? _ConceptMatch.exact
         : _ConceptMatch.none;
@@ -383,8 +389,10 @@ _ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
         ? _ConceptMatch.exact
         : _ConceptMatch.none;
   }
-  final intent = plan.memeIntent;
-  if (intent?.acceptsNaver(asset) == true) return _ConceptMatch.exact;
+  if (intent?.acceptsNaver(asset) == true ||
+      intent?.matchesExactDialogue(asset) == true) {
+    return _ConceptMatch.exact;
+  }
   if (core.isEmpty) {
     return context.isEmpty || context.any(text.contains)
         ? _ConceptMatch.exact

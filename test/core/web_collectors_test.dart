@@ -316,16 +316,47 @@ void main() {
     },
   );
 
-  test('unknown Korean dialogue keeps the literal Google query', () {
+  test('unknown Korean dialogue retries empty Naver searches verbatim', () {
     const planner = QueryPlanner(MemeCatalog.bundled);
-    for (final phrase in ['지금이야 어서타', '늦었어 얼른 가']) {
+    for (final phrase in ['지금이야 어서타', '늦었어 얼른 가', '차들어 커피야', '이게 나라야']) {
       final search = planner.plan(SearchRequest(query: phrase));
       expect(search.providerQuery, phrase);
       expect(search.naverQuery, '$phrase 짤');
+      expect(
+        planner.retryDialogue(search, naverHadNoMatches: true)?.naverQuery,
+        phrase,
+      );
     }
     final topic = planner.plan(const SearchRequest(query: '이재용 인터뷰'));
     expect(topic.providerQuery, '이재용 인터뷰 밈');
+    expect(topic.naverQuery, '이재용 인터뷰 짤');
   });
+
+  test(
+    'Naver accepts a punctuated quote and rejects unrelated images',
+    () async {
+      const planner = QueryPlanner(MemeCatalog.bundled);
+      final collector = NaverImageCollector(
+        client: MockClient((request) async {
+          expect(request.url.queryParameters['query'], '차들어 커피야');
+          return http.Response(
+            '''
+          {"originalUrl":"https://images.example/scene.png","title":"차 들어, 커피야."}
+          {"originalUrl":"https://images.example/coffee.png","title":"차와 커피의 카페인 차이"}
+          {"originalUrl":"https://images.example/label.png","title":"커피야 맛있지"}
+          ''',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          );
+        }),
+      );
+      final plan = planner.plan(const SearchRequest(query: '차들어 커피야'));
+      final results = await collector(
+        planner.retryDialogue(plan, naverHadNoMatches: true)!,
+      );
+      expect(results.map((result) => result.title), ['차 들어, 커피야.']);
+    },
+  );
 
   test('Naver recovers related dialogue when no exact title matches', () async {
     const planner = QueryPlanner(MemeCatalog.bundled);

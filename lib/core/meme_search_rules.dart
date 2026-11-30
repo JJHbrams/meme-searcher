@@ -50,9 +50,11 @@ class MemeSearchIntent {
     if (profile != null || !_koreanDialogueText.hasMatch(subject)) return false;
     final words = subject.split(' ');
     return words.length <= 8 &&
-        words.any(
-          (word) => word.length >= 3 && _koreanDialogueEnding.hasMatch(word),
-        );
+        (words.any(
+              (word) =>
+                  word.length >= 3 && _koreanDialogueEnding.hasMatch(word),
+            ) ||
+            (words.last.length >= 3 && words.last.endsWith('야')));
   }
 
   bool looksLikeUnregisteredName(String input) {
@@ -69,6 +71,9 @@ class MemeSearchIntent {
   bool matchesKnownSubject(String value) => _matchesProfile(_tokens(value));
 
   bool acceptsNaver(MemeAsset asset) => _matchesProfile(_evidence(asset));
+
+  bool matchesExactDialogue(MemeAsset asset) =>
+      isUnregisteredKoreanDialogue && _contains(_evidence(asset), subject);
 
   String? get dialogueAnchor {
     if (!isUnregisteredKoreanDialogue) return null;

@@ -186,7 +186,15 @@ class DeviceAppServices implements AppServices {
     var ranked = await _rankSearch(groups, request, plan);
     var recovered = false;
     final retry = ranked.isEmpty && !mcpLibrary
-        ? planner.retryDialogue(plan)
+        ? planner.retryDialogue(
+            plan,
+            naverHadNoMatches: attempts.any(
+              (attempt) =>
+                  attempt.engine == 'naver' &&
+                  attempt.status == 'ok' &&
+                  attempt.count == 0,
+            ),
+          )
         : null;
     if (retry != null) {
       // Carry hidden-source evidence forward so it can still veto duplicate URLs.
@@ -232,7 +240,7 @@ class DeviceAppServices implements AppServices {
     final remote = attempts.where((attempt) => attempt.engine != 'library');
     final error =
         ranked.isEmpty || !remote.any((attempt) => attempt.status == 'ok')
-        ? _webSearchError(remote)
+        ? _webSearchError(remote, noResults: ranked.isEmpty)
         : null;
     String? message;
     if (ranked.isEmpty && error == null) {
@@ -240,7 +248,11 @@ class DeviceAppServices implements AppServices {
           ? '검색 조건에 맞는 짤이 없어요. Google 이미지는 연결되어 있지 않아요.'
           : '검색 조건에 맞는 짤이 없어요.';
     } else if (recovered) {
-      message = '대사 일부로 다시 검색한 결과예요.';
+      message =
+          retry?.literalNaverRetry == true &&
+              ranked.any((asset) => asset.engines.contains('naver'))
+          ? '자동으로 붙인 검색어를 빼고 다시 찾은 결과예요.'
+          : '대사 일부로 다시 검색한 결과예요.';
     }
     return SearchResponse(
       assets: ranked,
@@ -251,7 +263,10 @@ class DeviceAppServices implements AppServices {
     );
   }
 
-  String? _webSearchError(Iterable<SearchAttempt> remote) {
+  String? _webSearchError(
+    Iterable<SearchAttempt> remote, {
+    required bool noResults,
+  }) {
     final failed = remote.where(
       (a) => a.status == 'failed' || a.status == 'unavailable',
     );
@@ -265,7 +280,13 @@ class DeviceAppServices implements AppServices {
         else if (attempt.engine == 'naver')
           '네이버 이미지 검색에 실패했어요.',
     };
-    return messages.isEmpty ? null : messages.join(' ');
+    if (messages.isEmpty) return null;
+    if (noResults &&
+        remote.any((a) => a.engine == 'naver' && a.status == 'ok') &&
+        !failed.any((a) => a.engine == 'naver')) {
+      messages.add('네이버에서는 조건에 맞는 짤이 없어요.');
+    }
+    return messages.join(' ');
   }
 
   Future<List<MemeAsset>> _rankSearch(
@@ -326,7 +347,7 @@ class DeviceAppServices implements AppServices {
     final cacheKey =
         '${plan.filter == MediaFilter.gif}|${plan.similar}|${plan.isKorean}|'
         '${plan.providerQuery}|${plan.naverQuery}|${plan.googleRecentDays}|'
-        '$google|$naver|${plan.relaxedDialogue}';
+        '$google|$naver|${plan.relaxedDialogue}|${plan.literalNaverRetry}';
     final cutoff = DateTime.now().subtract(const Duration(seconds: 60));
     _cache.removeWhere((_, value) => value.at.isBefore(cutoff));
     final cached = _cache[cacheKey];

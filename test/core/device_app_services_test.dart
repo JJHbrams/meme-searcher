@@ -155,7 +155,16 @@ void main() {
         },
         naverSearch: (plan) async {
           naver.add(plan);
-          return const [];
+          return plan.relaxedDialogue
+              ? const []
+              : const [
+                  MemeAsset(
+                    id: 'naver-initial-gif',
+                    title: '지금이야 어서타 자동차 패러디',
+                    origin: 'web',
+                    format: 'GIF',
+                  ),
+                ];
         },
       );
       const request = SearchRequest(
@@ -211,10 +220,42 @@ void main() {
           result.error,
           contains(quota ? 'SerpApi 검색 한도' : 'Google 이미지 검색에 실패'),
         );
+        expect(result.error, contains('네이버에서는 조건에 맞는 짤이 없어요.'));
         expect(result.message, isNull);
         expect(google, 1);
         expect(naver, 2);
       }
+    },
+  );
+
+  test(
+    'Naver dialogue results stay visible when Google is over quota',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({'serpapi_api_key': 'test'});
+      final naverQueries = <String>[];
+      final app = DeviceAppServices(
+        store: store,
+        googleSearch: (_, _) async => throw SerpApiSearchQuotaException(),
+        naverSearch: (plan) async {
+          naverQueries.add(plan.naverQuery);
+          if (plan.naverQuery.endsWith(' 짤')) return const [];
+          return const [
+            MemeAsset(
+              id: 'naver-scene',
+              title: '차 들어, 커피야.',
+              origin: 'web',
+              originalUrl: 'https://images.example/scene.png',
+              formatHint: 'PNG',
+              engines: ['naver'],
+            ),
+          ];
+        },
+      );
+      final result = await app.search(const SearchRequest(query: '차들어 커피야'));
+      expect(naverQueries, ['차들어 커피야 짤', '차들어 커피야']);
+      expect(result.assets.single.id, 'naver-scene');
+      expect(result.error, isNull);
+      expect(result.message, contains('자동으로 붙인 검색어'));
     },
   );
 
