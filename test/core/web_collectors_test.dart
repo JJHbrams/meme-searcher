@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:meme_searcher/core/catalog.dart';
 import 'package:meme_searcher/core/models.dart';
 import 'package:meme_searcher/core/query_plan.dart';
 import 'package:meme_searcher/core/web_collectors.dart';
@@ -277,4 +278,69 @@ void main() {
       expect(tagged.single.originalUrl, contains('tagged'));
     },
   );
+
+  test('unknown Korean dialogue keeps the literal Google query', () {
+    const planner = QueryPlanner(MemeCatalog.bundled);
+    for (final phrase in ['지금이야 어서타', '늦었어 얼른 가']) {
+      final search = planner.plan(SearchRequest(query: phrase));
+      expect(search.providerQuery, phrase);
+      expect(search.naverQuery, '$phrase 짤');
+    }
+    final topic = planner.plan(const SearchRequest(query: '이재용 인터뷰'));
+    expect(topic.providerQuery, '이재용 인터뷰 밈');
+  });
+
+  test('Naver recovers related dialogue when no exact title matches', () async {
+    const planner = QueryPlanner(MemeCatalog.bundled);
+    final collector = NaverImageCollector(
+      client: MockClient(
+        (_) async => http.Response(
+          '''
+        {"originalUrl":"https://images.example/long.png","title":"지금이야, 설명할 시간이 없어 어서 타!"}
+        {"originalUrl":"https://images.example/meme.png","title":"설명할 시간이 없어 어서 타 짤 모음"}
+        {"originalUrl":"https://images.example/travel.png","title":"기차에 어서 타세요"}
+        {"originalUrl":"https://images.example/vague.png","title":"지금이야 짤 모음"}
+        {"originalUrl":"https://images.example/other.png","title":"시간이 없으니 얼른 가 밈"}
+      ''',
+          200,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        ),
+      ),
+    );
+    for (final query in ['지금이야 어서타', '지금이야 어서 타']) {
+      final rows = await collector.call(
+        planner.plan(SearchRequest(query: query)),
+      );
+      expect(rows.map((row) => row.originalUrl), [
+        'https://images.example/long.png',
+        'https://images.example/meme.png',
+      ]);
+    }
+    final tagged = await collector.call(
+      planner.plan(const SearchRequest(query: '지금이야 어서타', tags: ['헬다이버즈'])),
+    );
+    expect(tagged, isEmpty);
+    final different = await collector.call(
+      planner.plan(const SearchRequest(query: '늦었어 얼른 가')),
+    );
+    expect(different.single.originalUrl, 'https://images.example/other.png');
+  });
+
+  test('Naver keeps exact matches ahead of dialogue recovery', () async {
+    final search = const QueryPlanner(MemeCatalog.bundled)
+        .plan(const SearchRequest(query: '지금이야 어서타'));
+    final rows = await NaverImageCollector(
+      client: MockClient(
+        (_) async => http.Response(
+          '''
+        {"originalUrl":"https://images.example/meme.png","title":"설명할 시간이 없어 어서 타 짤"}
+        {"originalUrl":"https://images.example/exact.png","title":"지금이야! 어서 타!"}
+      ''',
+          200,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        ),
+      ),
+    ).call(search);
+    expect(rows.single.originalUrl, 'https://images.example/exact.png');
+  });
 }

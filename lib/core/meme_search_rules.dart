@@ -46,6 +46,15 @@ class MemeSearchIntent {
   String? get googleQuery => trend?.query ?? profile?.query;
   String? get naverQuery => profile?.koreanQuery ?? profile?.query;
 
+  bool get isUnregisteredKoreanDialogue {
+    if (profile != null || !_koreanDialogueText.hasMatch(subject)) return false;
+    final words = subject.split(' ');
+    return words.length <= 8 &&
+        words.any(
+          (word) => word.length >= 3 && _koreanDialogueEnding.hasMatch(word),
+        );
+  }
+
   bool looksLikeUnregisteredName(String input) {
     if (profile != null) return false;
     final parts = subject.split(' ');
@@ -61,6 +70,24 @@ class MemeSearchIntent {
 
   bool acceptsNaver(MemeAsset asset) => _matchesProfile(_evidence(asset));
 
+  bool acceptsDialogueFallback(MemeAsset asset) {
+    if (!isUnregisteredKoreanDialogue) return false;
+    final words = subject.split(' ');
+    final tailStart = words.last.length == 1
+        ? words.length - 2
+        : words.length - 1;
+    if (tailStart == 0) return false;
+    final tail = words.skip(tailStart).join(' ');
+    final title = _tokens(asset.title);
+    if (tail.replaceAll(' ', '').length < 3 || !_contains(title, tail)) {
+      return false;
+    }
+    return words
+            .take(tailStart)
+            .any((word) => word.length >= 3 && _contains(title, word)) ||
+        _koreanMemeTitleCue.hasMatch(title);
+  }
+
   bool _matchesProfile(String text) {
     final known = profile;
     return known != null &&
@@ -72,11 +99,13 @@ class MemeSearchIntent {
     final text = _evidence(asset);
     final shortVideo = _hostMatches(asset.sourceUrl, _shortVideoHosts);
     final related = profile == null
-        ? _matchesInput(text)
+        ? _matchesInput(text) || acceptsDialogueFallback(asset)
         : _matchesProfile(text);
     if (!related) return shortVideo ? -105 : -58;
 
-    final generalCue = _memeCues.any((cue) => _contains(text, cue));
+    final generalCue =
+        _memeCues.any((cue) => _contains(text, cue)) ||
+        _koreanMemeTitleCue.hasMatch(_tokens(asset.title));
     final scene = profile?.cues.any((cue) => _contains(text, cue)) ?? false;
     final current = trend?.cues.any((cue) => _contains(text, cue)) ?? false;
     final memeSource = _isMemeSource(asset.sourceUrl);
@@ -227,6 +256,13 @@ class MemeSearchIntent {
   ];
   static final _koreanName = RegExp(
     r'^(?:[김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민류나진지엄채원천방공현변염여추][가-힣]{2}|(?:남궁|황보|제갈|선우|독고|서문)[가-힣]{2})$',
+  );
+  static final _koreanDialogueText = RegExp(r'^[가-힣]+(?: [가-힣]+)+$');
+  static final _koreanDialogueEnding = RegExp(
+    r'(?:이야|거야|었어|없어|있어|잖아|할까|해요|했어|했지|했냐|나요|하지마|가자|하자|세요|겠다|갈게|간다|줘)$',
+  );
+  static final _koreanMemeTitleCue = RegExp(
+    r'(?:^| )[가-힣]*(?:움짤|짤방|짤|밈)(?: |$)',
   );
   static const _koreanNonNames = {'고양이', '강아지', '고구마', '이장면', '정색함'};
   static final _latinName = RegExp(

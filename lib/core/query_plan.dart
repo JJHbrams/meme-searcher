@@ -123,9 +123,9 @@ class QueryPlanner {
     final terms = <String>[
       if (phrase.isNotEmpty)
         memeIntent?.googleQuery ??
-            (memeIntent != null
-                ? addDefaultMemeCue(phrase, koreanCue: '밈')
-                : phrase),
+            (memeIntent == null || memeIntent.isUnregisteredKoreanDialogue
+                ? phrase
+                : addDefaultMemeCue(phrase, koreanCue: '밈')),
     ];
     final context = <String>[];
     final required = <String>[];

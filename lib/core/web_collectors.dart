@@ -247,6 +247,7 @@ class NaverImageCollector {
   List<MemeAsset> _assetsFromHtml(String html, QueryPlan plan) {
     final seen = <String>{};
     final assets = <MemeAsset>[];
+    final dialogueFallback = <MemeAsset>[];
     var providerRank = 0;
     for (final item in _objectsWithOriginalUrl(html)) {
       if (assets.length >= _maxProviderResults) break;
@@ -278,10 +279,16 @@ class NaverImageCollector {
         originalProviderRank: rank,
         animated: hint == 'GIF',
       );
-      if (!_matchesConcept(asset, plan)) continue;
-      assets.add(asset);
+      switch (_matchConcept(asset, plan)) {
+        case _ConceptMatch.exact:
+          assets.add(asset);
+        case _ConceptMatch.dialogue:
+          if (dialogueFallback.length < 8) dialogueFallback.add(asset);
+        case _ConceptMatch.none:
+          break;
+      }
     }
-    return assets;
+    return assets.isEmpty ? dialogueFallback : assets;
   }
 
   Iterable<Map<String, dynamic>> _objectsWithOriginalUrl(String value) sync* {
@@ -328,7 +335,9 @@ class NaverImageCollector {
   }
 }
 
-bool _matchesConcept(MemeAsset asset, QueryPlan plan) {
+enum _ConceptMatch { exact, dialogue, none }
+
+_ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
   final text = compactMemeText(
     '${asset.title} ${asset.sourceUrl ?? ''} ${asset.originalUrl ?? ''}',
   );
@@ -344,13 +353,26 @@ bool _matchesConcept(MemeAsset asset, QueryPlan plan) {
   final tags = plan.tagTerms
       .map(compactMemeText)
       .where((term) => term.isNotEmpty);
-  if (tags.isNotEmpty && !tags.any(text.contains)) return false;
-  if (required.isNotEmpty && !required.every(text.contains)) return false;
-  if (plan.learnedSceneTerms.isNotEmpty) return plan.matchesLearnedScene(text);
+  if (tags.isNotEmpty && !tags.any(text.contains)) return _ConceptMatch.none;
+  if (required.isNotEmpty && !required.every(text.contains)) {
+    return _ConceptMatch.none;
+  }
+  if (plan.learnedSceneTerms.isNotEmpty) {
+    return plan.matchesLearnedScene(text)
+        ? _ConceptMatch.exact
+        : _ConceptMatch.none;
+  }
   final intent = plan.memeIntent;
-  if (intent != null && intent.acceptsNaver(asset)) return true;
-  if (core.isNotEmpty) return core.any(text.contains);
-  return context.isEmpty || context.any(text.contains);
+  if (intent?.acceptsNaver(asset) == true) return _ConceptMatch.exact;
+  if (core.isEmpty) {
+    return context.isEmpty || context.any(text.contains)
+        ? _ConceptMatch.exact
+        : _ConceptMatch.none;
+  }
+  if (core.any(text.contains)) return _ConceptMatch.exact;
+  return intent?.acceptsDialogueFallback(asset) == true
+      ? _ConceptMatch.dialogue
+      : _ConceptMatch.none;
 }
 
 String? safePublicUrl(String? value) {
