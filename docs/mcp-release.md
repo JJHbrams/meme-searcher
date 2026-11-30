@@ -11,9 +11,9 @@ $server = (Resolve-Path -LiteralPath './tools/meme-snatcher-mcp.mjs').Path
 codex mcp add --env "APPDATA=$env:APPDATA" meme_snatcher -- node $server
 ```
 
-새 Codex 세션에서 “친구한테 치킨 먹으러 지금 간다고 신나게 답해줘” 같은 가벼운 메시지를 써보세요. 짤을 더 자연스럽게 쓰게 하고 싶다면 해당 프로젝트의 `AGENTS.md`에 아래 문구를 추가할 수 있어요.
+새 Codex 세션에서 “친구한테 치킨 먹으러 지금 간다고 신나게 답해줘” 같은 가벼운 메시지를 써보세요. 익숙한 밈 대사만 툭 인용해도 적절한 짤을 붙이는 식으로 더 자연스럽게 쓰고 싶다면 해당 프로젝트의 `AGENTS.md`에 아래 문구를 추가할 수 있어요.
 
-> 사용자가 짤을 요청하면 `find_reaction_meme`의 `requested` 톤과 `auto` 범위를 사용해. 장난스러운 답변에 먼저 짤을 붙일 때는 `casual` 톤으로 서랍에서 찾아. 어울리는 후보의 Markdown을 답변에 넣어 줘. 공식 문서와 민감한 대화는 글로만 답해 줘.
+> 사용자가 짤을 요청하면 `find_reaction_meme`의 `requested` 톤과 `auto` 범위를 사용해. 가벼운 대화에서 익숙한 밈 대사나 별칭을 인용하거나 축하·통과·합류가 분명하면, 정확한 구절이나 별칭으로 한 번 `casual`, `local` 검색을 해. 맥락에 꼭 맞는 특정 장면을 서랍 밖에서 찾아야 할 때는 `auto`를 사용할 수 있어. 맞는 후보가 있을 때만 Markdown 하나를 답변에 넣고, 없으면 문장으로 이어 가. 공식 문서·기술 설명·민감한 대화는 글로만 답해 줘.
 
 ## Claude에 연결하기
 
