@@ -387,6 +387,8 @@ class SearchRequest {
   ].where((value) => value.isNotEmpty).join(' ');
 }
 
+enum SearchFailure { quotaExceeded }
+
 class SearchAttempt {
   const SearchAttempt({
     required this.engine,
@@ -394,6 +396,7 @@ class SearchAttempt {
     required this.query,
     this.count = 0,
     this.detail,
+    this.failure,
   });
 
   final String engine;
@@ -401,6 +404,7 @@ class SearchAttempt {
   final String query;
   final int count;
   final String? detail;
+  final SearchFailure? failure;
 }
 
 class SearchResponse {

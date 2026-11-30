@@ -70,20 +70,23 @@ class MemeSearchIntent {
 
   bool acceptsNaver(MemeAsset asset) => _matchesProfile(_evidence(asset));
 
-  bool acceptsDialogueFallback(MemeAsset asset) {
-    if (!isUnregisteredKoreanDialogue) return false;
+  String? get dialogueAnchor {
+    if (!isUnregisteredKoreanDialogue) return null;
     final words = subject.split(' ');
-    final tailStart = words.last.length == 1
-        ? words.length - 2
-        : words.length - 1;
-    if (tailStart == 0) return false;
+    final tailStart = words.length - (words.last.length == 1 ? 2 : 1);
+    if (tailStart == 0) return null;
     final tail = words.skip(tailStart).join(' ');
+    return words.skip(tailStart).join().length >= 3 ? tail : null;
+  }
+
+  bool acceptsDialogueFallback(MemeAsset asset) {
+    final tail = dialogueAnchor;
+    if (tail == null) return false;
+    final words = subject.split(' ');
     final title = _tokens(asset.title);
-    if (tail.replaceAll(' ', '').length < 3 || !_contains(title, tail)) {
-      return false;
-    }
+    if (!_contains(title, tail)) return false;
     return words
-            .take(tailStart)
+            .take(words.length - tail.split(' ').length)
             .any((word) => word.length >= 3 && _contains(title, word)) ||
         _koreanMemeTitleCue.hasMatch(title);
   }

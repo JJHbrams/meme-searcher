@@ -9,6 +9,10 @@ import 'query_plan.dart';
 const _mcpProtocolVersion = '2025-06-18';
 const _maxProviderResults = 32;
 
+class SerpApiSearchQuotaException extends StateError {
+  SerpApiSearchQuotaException() : super('SerpApi search limit reached');
+}
+
 /// Collects Google Images through SerpApi's stateful, official MCP endpoint.
 class SerpApiMcpCollector {
   SerpApiMcpCollector({http.Client? client})
@@ -16,7 +20,6 @@ class SerpApiMcpCollector {
 
   final http.Client _client;
   static final Uri endpoint = Uri.parse('https://mcp.serpapi.com/mcp');
-  String? _sessionId;
 
   Future<List<MemeAsset>> call(QueryPlan plan, String apiKey) async {
     final baseHeaders = <String, String>{
@@ -40,6 +43,7 @@ class SerpApiMcpCollector {
     final protocol = initialize['protocolVersion'] is String
         ? initialize['protocolVersion'] as String
         : _mcpProtocolVersion;
+    baseHeaders['MCP-Protocol-Version'] = protocol;
 
     // Initialization notifications must remain unauthenticated.
     await _post(baseHeaders, <String, dynamic>{
@@ -83,7 +87,7 @@ class SerpApiMcpCollector {
     });
     final decoded = _decodeRpc(response.body);
     if (decoded['error'] != null) {
-      throw StateError('SerpApi MCP request failed');
+      _throwSearchError(decoded['error']);
     }
     final result = decoded['result'];
     if (result is! Map) {
@@ -96,26 +100,26 @@ class SerpApiMcpCollector {
     Map<String, String> headers,
     Map<String, dynamic> request,
   ) async {
-    final requestHeaders = Map<String, String>.from(headers);
-    final session = _sessionId;
-    if (session != null && session.isNotEmpty) {
-      requestHeaders['Mcp-Session-Id'] = session;
-    }
     late http.Response response;
     try {
       response = await _client
-          .post(endpoint, headers: requestHeaders, body: jsonEncode(request))
+          .post(endpoint, headers: headers, body: jsonEncode(request))
           .timeout(const Duration(seconds: 20));
     } on SocketException {
       throw StateError('SerpApi MCP connection failed');
     } on HttpException {
       throw StateError('SerpApi MCP connection failed');
     }
+    if (response.statusCode == HttpStatus.tooManyRequests) {
+      throw SerpApiSearchQuotaException();
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('SerpApi MCP request failed');
+      _throwSearchError(response.body);
     }
     final nextSession = response.headers['mcp-session-id'];
-    if (nextSession != null && nextSession.isNotEmpty) _sessionId = nextSession;
+    if (nextSession != null && nextSession.isNotEmpty) {
+      headers['Mcp-Session-Id'] = nextSession;
+    }
     return response;
   }
 
@@ -144,11 +148,11 @@ class SerpApiMcpCollector {
   }
 
   List<MemeAsset> _assetsFromMcp(Map<String, dynamic> result) {
-    if (result['isError'] == true) throw StateError('SerpApi search failed');
+    if (result['isError'] == true) _throwSearchError(result['content']);
     dynamic payload = _structuredPayload(result['structuredContent']);
     payload ??= _contentPayload(result['content']);
     if (payload is Map && payload['error'] != null) {
-      throw StateError('SerpApi search failed');
+      _throwSearchError(payload['error']);
     }
     if (payload is! Map) return const [];
     final images = payload['images_results'] ?? payload['imagesResults'];
@@ -165,6 +169,18 @@ class SerpApiMcpCollector {
       assets.add(asset);
     }
     return assets;
+  }
+
+  static final _quotaMessage = RegExp(
+    r'quota|rate[\s-]+limit|out of searches|no searches left|(?:search(?:es)?|monthly|hourly|account|plan)[\s_-]+(?:quota|limits?)|(?:exceeded|exhausted).{0,35}(?:quota|search(?:es)?|limit)',
+    caseSensitive: false,
+  );
+
+  Never _throwSearchError(Object? error) {
+    if (_quotaMessage.hasMatch(error.toString())) {
+      throw SerpApiSearchQuotaException();
+    }
+    throw StateError('SerpApi MCP request failed');
   }
 
   dynamic _structuredPayload(dynamic structured) {
@@ -338,6 +354,11 @@ class NaverImageCollector {
 enum _ConceptMatch { exact, dialogue, none }
 
 _ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
+  if (plan.relaxedDialogue) {
+    return plan.matchesRelaxedWebResult(asset)
+        ? _ConceptMatch.exact
+        : _ConceptMatch.none;
+  }
   final text = compactMemeText(
     '${asset.title} ${asset.sourceUrl ?? ''} ${asset.originalUrl ?? ''}',
   );

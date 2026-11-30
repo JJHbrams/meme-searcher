@@ -150,13 +150,14 @@ class DeviceAppServices implements AppServices {
     );
     final attempts = <SearchAttempt>[];
     final groups = <List<MemeAsset>>[];
+    var localCandidates = const <MemeAsset>[];
     if (request.scope != SearchScope.web) {
       final local = await library(
         filter: request.filter,
         favoritesOnly: request.favoritesOnly,
         recentOnly: request.recentOnly,
       );
-      final candidates = [
+      localCandidates = [
         ...local.where(
           (asset) => !mcpLibrary || asset.origin == 'seed' || asset.favorite,
         ),
@@ -165,7 +166,7 @@ class DeviceAppServices implements AppServices {
         if (mcpLibrary) ..._cachedWebFavorites(request.filter),
       ];
       groups.add(
-        candidates.where((asset) => _matchesLocal(asset, plan)).toList(),
+        localCandidates.where((asset) => _matchesLocal(asset, plan)).toList(),
       );
       attempts.add(
         SearchAttempt(
@@ -181,6 +182,97 @@ class DeviceAppServices implements AppServices {
       groups.addAll(remote.groups);
       attempts.addAll(remote.attempts);
     }
+
+    var ranked = await _rankSearch(groups, request, plan);
+    var recovered = false;
+    final retry = ranked.isEmpty && !mcpLibrary
+        ? planner.retryDialogue(plan)
+        : null;
+    if (retry != null) {
+      // Carry hidden-source evidence forward so it can still veto duplicate URLs.
+      final retryGroups = [
+        for (final group in groups) group.where(hasHiddenMemeSource).toList(),
+      ];
+      if (request.scope != SearchScope.web) {
+        final local = localCandidates
+            .where((asset) => _matchesLocal(asset, retry))
+            .toList();
+        retryGroups.add(local);
+        attempts.add(
+          SearchAttempt(
+            engine: 'library',
+            status: 'ok',
+            query: retry.coreTerms.single,
+            count: local.length,
+          ),
+        );
+      }
+      if (request.scope != SearchScope.library) {
+        final engines = {
+          for (final attempt in attempts)
+            if (attempt.status == 'ok' &&
+                ((attempt.engine == 'google' &&
+                        retry.providerQuery != plan.providerQuery) ||
+                    (attempt.engine == 'naver' &&
+                        retry.naverQuery != plan.naverQuery)))
+              attempt.engine,
+        };
+        if (engines.isNotEmpty) {
+          final remote = await _webCandidates(retry, engines: engines);
+          retryGroups.addAll(remote.groups);
+          attempts.addAll(remote.attempts);
+        }
+      }
+      ranked = await _rankSearch(retryGroups, request, retry);
+      recovered = ranked.isNotEmpty;
+    }
+
+    ranked = ranked.map(_store!.applyStoredState).toList(growable: false);
+    ranked = _feedback.rerank(feedbackQuery, ranked);
+    final remote = attempts.where((attempt) => attempt.engine != 'library');
+    final error =
+        ranked.isEmpty || !remote.any((attempt) => attempt.status == 'ok')
+        ? _webSearchError(remote)
+        : null;
+    String? message;
+    if (ranked.isEmpty && error == null) {
+      message = remote.any((attempt) => attempt.status == 'unconfigured')
+          ? '검색 조건에 맞는 짤이 없어요. Google 이미지는 연결되어 있지 않아요.'
+          : '검색 조건에 맞는 짤이 없어요.';
+    } else if (recovered) {
+      message = '대사 일부로 다시 검색한 결과예요.';
+    }
+    return SearchResponse(
+      assets: ranked,
+      attempts: attempts,
+      scope: request.scope,
+      message: message,
+      error: error,
+    );
+  }
+
+  String? _webSearchError(Iterable<SearchAttempt> remote) {
+    final failed = remote.where(
+      (a) => a.status == 'failed' || a.status == 'unavailable',
+    );
+    final messages = <String>{
+      for (final attempt in failed)
+        if (attempt.engine == 'google' &&
+            attempt.failure == SearchFailure.quotaExceeded)
+          'SerpApi 검색 한도에 걸려 Google 이미지를 가져오지 못했어요.'
+        else if (attempt.engine == 'google')
+          'Google 이미지 검색에 실패했어요.'
+        else if (attempt.engine == 'naver')
+          '네이버 이미지 검색에 실패했어요.',
+    };
+    return messages.isEmpty ? null : messages.join(' ');
+  }
+
+  Future<List<MemeAsset>> _rankSearch(
+    List<List<MemeAsset>> groups,
+    SearchRequest request,
+    QueryPlan plan,
+  ) async {
     var ranked = _ranking.mergeAndRank(groups, plan);
     // Only web candidates carry the user's exact words into a future cache
     // record. A local cache search must not rewrite its original provenance.
@@ -201,20 +293,7 @@ class DeviceAppServices implements AppServices {
         request.filter,
       );
     }
-    ranked = ranked.map(_store!.applyStoredState).toList(growable: false);
-    ranked = _feedback.rerank(feedbackQuery, ranked);
-    final remoteAttempts = attempts.where(
-      (attempt) => attempt.engine != 'library',
-    );
-    final remoteFailure =
-        remoteAttempts.any((attempt) => attempt.status == 'failed') &&
-        !remoteAttempts.any((attempt) => attempt.status == 'ok');
-    return SearchResponse(
-      assets: ranked,
-      attempts: attempts,
-      scope: request.scope,
-      error: remoteFailure ? '웹 검색에 실패했습니다.' : null,
-    );
+    return ranked;
   }
 
   Future<List<MemeAsset>> _resolveSearchFormats(List<MemeAsset> ranked) async {
@@ -238,19 +317,25 @@ class DeviceAppServices implements AppServices {
 
   // Reuse paid provider responses while rebuilding local matches from the
   // current drawer. A promotion or eviction must be visible immediately.
-  Future<_CachedSearch> _webCandidates(QueryPlan plan) async {
+  Future<_CachedSearch> _webCandidates(
+    QueryPlan plan, {
+    Set<String>? engines,
+  }) async {
+    final google = engines == null || engines.contains('google');
+    final naver = engines == null || engines.contains('naver');
     final cacheKey =
         '${plan.filter == MediaFilter.gif}|${plan.similar}|${plan.isKorean}|'
-        '${plan.providerQuery}|${plan.naverQuery}|${plan.googleRecentDays}';
+        '${plan.providerQuery}|${plan.naverQuery}|${plan.googleRecentDays}|'
+        '$google|$naver|${plan.relaxedDialogue}';
     final cutoff = DateTime.now().subtract(const Duration(seconds: 60));
     _cache.removeWhere((_, value) => value.at.isBefore(cutoff));
     final cached = _cache[cacheKey];
     if (cached != null) return cached;
     final groups = <List<MemeAsset>>[];
     final attempts = <SearchAttempt>[];
-    final key = await readSerpApiKey();
+    final key = google ? await readSerpApiKey() : null;
     final tasks = <Future<void>>[];
-    if (_googleSearch == null || key == null || key.isEmpty) {
+    if (google && (_googleSearch == null || key == null || key.isEmpty)) {
       attempts.add(
         SearchAttempt(
           engine: 'google',
@@ -258,7 +343,7 @@ class DeviceAppServices implements AppServices {
           query: plan.providerQuery,
         ),
       );
-    } else {
+    } else if (google && key != null) {
       tasks.add(
         _collect(
           'google',
@@ -269,7 +354,7 @@ class DeviceAppServices implements AppServices {
         ),
       );
     }
-    if (_naverSearch == null) {
+    if (naver && _naverSearch == null) {
       attempts.add(
         SearchAttempt(
           engine: 'naver',
@@ -277,7 +362,7 @@ class DeviceAppServices implements AppServices {
           query: plan.naverQuery,
         ),
       );
-    } else {
+    } else if (naver) {
       tasks.add(
         _collect('naver', plan, () => _naverSearch!(plan), groups, attempts),
       );
@@ -359,7 +444,16 @@ class DeviceAppServices implements AppServices {
   ) async {
     final query = engine == 'naver' ? plan.naverQuery : plan.providerQuery;
     try {
-      final results = await action();
+      final candidates = await action();
+      final results = plan.relaxedDialogue
+          ? candidates
+                .where(
+                  (asset) =>
+                      plan.matchesRelaxedWebResult(asset) ||
+                      hasHiddenMemeSource(asset),
+                )
+                .toList()
+          : candidates;
       groups.add([
         for (final item in results)
           item.copyWith(
@@ -378,9 +472,16 @@ class DeviceAppServices implements AppServices {
           count: results.length,
         ),
       );
-    } catch (_) {
+    } catch (error) {
       attempts.add(
-        SearchAttempt(engine: engine, status: 'failed', query: query),
+        SearchAttempt(
+          engine: engine,
+          status: 'failed',
+          query: query,
+          failure: error is SerpApiSearchQuotaException
+              ? SearchFailure.quotaExceeded
+              : null,
+        ),
       );
     }
   }

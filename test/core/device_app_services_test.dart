@@ -106,6 +106,185 @@ void main() {
     );
   });
 
+  test(
+    'zero results retry just the dialogue, keeping scope, tags and format',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({'serpapi_api_key': 'test'});
+      final google = <QueryPlan>[];
+      final naver = <QueryPlan>[];
+      final app = DeviceAppServices(
+        store: store,
+        googleSearch: (plan, _) async {
+          google.add(plan);
+          if (!plan.relaxedDialogue) {
+            return const [
+              MemeAsset(
+                id: 'initial-gif',
+                title: 'initial',
+                origin: 'web',
+                format: 'GIF',
+              ),
+            ];
+          }
+          return const [
+            MemeAsset(
+              id: 'related',
+              title: '어서 타 짤 자동차 패러디',
+              origin: 'web',
+              format: 'PNG',
+            ),
+            MemeAsset(
+              id: 'no-tag',
+              title: '어서 타 짤 자동차',
+              origin: 'web',
+              format: 'PNG',
+            ),
+            MemeAsset(
+              id: 'wrong-type',
+              title: '어서 타 짤 자동차 패러디',
+              origin: 'web',
+              format: 'GIF',
+            ),
+            MemeAsset(
+              id: 'wrong-quote',
+              title: '자동차 패러디 짤',
+              origin: 'web',
+              format: 'PNG',
+            ),
+          ];
+        },
+        naverSearch: (plan) async {
+          naver.add(plan);
+          return const [];
+        },
+      );
+      const request = SearchRequest(
+        query: '지금이야 어서타',
+        scope: SearchScope.web,
+        filter: MediaFilter.staticImage,
+        tags: ['자동차', '패러디'],
+      );
+      final result = await app.search(request);
+      expect(result.assets.map((item) => item.id), ['related']);
+      expect(result.assets.single.submittedQuery, request.fullQuery);
+      expect(result.message, contains('대사 일부'));
+      expect(
+        result.attempts.map((attempt) => attempt.engine),
+        isNot(contains('library')),
+      );
+      expect(google.map((plan) => plan.relaxedDialogue), [false, true]);
+      expect(naver.map((plan) => plan.relaxedDialogue), [false, true]);
+      expect(google.last.providerQuery, '어서타 밈 자동차 패러디');
+      expect(naver.last.naverQuery, '어서타 짤 자동차 패러디');
+      expect(google.last.filter, MediaFilter.staticImage);
+
+      expect((await app.search(request)).assets.single.id, 'related');
+      expect(google, hasLength(2));
+      expect(naver, hasLength(2));
+    },
+  );
+
+  test(
+    'web search reports initial quota or provider failure after an empty retry',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({'serpapi_api_key': 'test'});
+      for (final quota in [true, false]) {
+        var google = 0;
+        var naver = 0;
+        final app = DeviceAppServices(
+          store: store,
+          googleSearch: (plan, _) async {
+            google++;
+            if (quota) throw SerpApiSearchQuotaException();
+            throw StateError('provider failed');
+          },
+          naverSearch: (_) async {
+            naver++;
+            return const [];
+          },
+        );
+        final result = await app.search(
+          const SearchRequest(query: '지금이야 어서타', scope: SearchScope.web),
+        );
+        expect(result.assets, isEmpty);
+        expect(
+          result.error,
+          contains(quota ? 'SerpApi 검색 한도' : 'Google 이미지 검색에 실패'),
+        );
+        expect(result.message, isNull);
+        expect(google, 1);
+        expect(naver, 2);
+      }
+    },
+  );
+
+  test(
+    'a completed web search shows a no-match message after one retry',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({'serpapi_api_key': 'test'});
+      final app = DeviceAppServices(
+        store: store,
+        googleSearch: (_, _) async => const [],
+        naverSearch: (_) async => const [],
+      );
+      final result = await app.search(
+        const SearchRequest(
+          query: '"There is nothing left here"',
+          scope: SearchScope.web,
+        ),
+      );
+      expect(result.assets, isEmpty);
+      expect(result.error, isNull);
+      expect(result.message, '검색 조건에 맞는 짤이 없어요.');
+      expect(result.attempts, hasLength(4));
+      expect(
+        result.attempts.map((attempt) => attempt.query),
+        contains('left here meme'),
+      );
+    },
+  );
+
+  test('drawer retry stays local and a strict match skips recovery', () async {
+    await store.upsertAll(const [
+      MemeAsset(
+        id: 'drawer-dialogue',
+        title: '어서 타',
+        origin: 'library',
+        format: 'GIF',
+        tags: [MemeTag(id: 'car', label: '자동차')],
+      ),
+    ]);
+    final app = DeviceAppServices(
+      store: store,
+      googleSearch: (_, _) async => fail('Drawer scope cannot call Google'),
+      naverSearch: (_) async => fail('Drawer scope cannot call Naver'),
+    );
+    final expanded = await app.search(
+      const SearchRequest(
+        query: '지금이야 어서타',
+        scope: SearchScope.library,
+        filter: MediaFilter.gif,
+        tags: ['자동차'],
+      ),
+    );
+    expect(expanded.assets.single.id, 'drawer-dialogue');
+    expect(expanded.attempts.map((attempt) => attempt.engine), [
+      'library',
+      'library',
+    ]);
+
+    final exact = await app.search(
+      const SearchRequest(
+        query: '어서 타',
+        scope: SearchScope.library,
+        filter: MediaFilter.gif,
+      ),
+    );
+    expect(exact.assets.single.id, 'drawer-dialogue');
+    expect(exact.attempts, hasLength(1));
+    expect(exact.message, isNull);
+  });
+
   test('account quota follows the currently configured key', () async {
     const sample = SerpApiQuota(monthlyRemaining: 14, monthlyLimit: 20);
     final requests = <String>[];

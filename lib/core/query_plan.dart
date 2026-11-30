@@ -29,6 +29,7 @@ class QueryPlan {
     this.memeIntent,
     this.googleRecentDays,
     this.searchedAt,
+    this.relaxedDialogue = false,
   });
 
   final String original;
@@ -49,6 +50,7 @@ class QueryPlan {
   final MemeSearchIntent? memeIntent;
   final int? googleRecentDays;
   final DateTime? searchedAt;
+  final bool relaxedDialogue;
 
   String get naverQuery => alternateNaverQuery ?? providerQuery;
   bool get isKorean => RegExp(r'[가-힣]').hasMatch(words);
@@ -58,12 +60,88 @@ class QueryPlan {
     return learnedSceneTerms.where(text.contains).take(required).length ==
         required;
   }
+
+  bool matchesRelaxedWebResult(MemeAsset asset) {
+    final value = compactMemeText(
+      [
+        asset.title,
+        _decodedPath(asset.sourceUrl),
+        _decodedPath(asset.originalUrl),
+        ...asset.tags.map((tag) => tag.label),
+      ].join(' '),
+    );
+    return [
+      ...coreTerms,
+      ...requiredContext,
+      ...tagTerms,
+    ].map(compactMemeText).every(value.contains);
+  }
+
+  static String _decodedPath(String? url) {
+    if (url == null) return '';
+    try {
+      return Uri.tryParse(url)?.pathSegments.join(' ') ?? '';
+    } on FormatException {
+      return '';
+    }
+  }
 }
 
 class QueryPlanner {
   const QueryPlanner(this.catalog);
 
   final MemeCatalog catalog;
+
+  QueryPlan? retryDialogue(QueryPlan plan) {
+    final intent = plan.memeIntent;
+    if (intent == null || intent.profile != null) return null;
+    final quotedAnchor = _quotedAnchor(plan.words);
+    if (plan.googleRecentDays != null && quotedAnchor == null) return null;
+    final anchor = intent.dialogueAnchor ?? quotedAnchor;
+    if (anchor == null ||
+        compactMemeText(anchor) == compactMemeText(plan.words)) {
+      return null;
+    }
+    final additional = [
+      ...plan.tagTerms,
+      if (plan.tagIds.contains('arona')) '블루 아카이브',
+    ];
+    return QueryPlan(
+      original: plan.original,
+      words: plan.words,
+      rawTags: plan.rawTags,
+      tagTerms: plan.tagTerms,
+      tagIds: plan.tagIds,
+      expandedAliases: plan.expandedAliases,
+      coreTerms: [compactMemeText(anchor)],
+      contextTerms: plan.contextTerms,
+      requiredContext: plan.requiredContext,
+      providerQuery: _providerQuery([
+        addDefaultMemeCue(anchor, koreanCue: '밈'),
+        ...additional,
+      ], plan.filter),
+      alternateNaverQuery: _providerQuery([
+        addDefaultMemeCue(anchor),
+        ...additional,
+      ], plan.filter),
+      filter: plan.filter,
+      similar: plan.similar,
+      memeIntent: plan.memeIntent,
+      searchedAt: plan.searchedAt,
+      relaxedDialogue: true,
+    );
+  }
+
+  static String? _quotedAnchor(String phrase) {
+    final quote = RegExp(r'''^(?:"(.+)"|'(.+)'|“(.+)”|‘(.+)’)$''')
+        .firstMatch(phrase);
+    if (quote == null) return null;
+    final words = RegExp(r'[a-z0-9가-힣]{2,}', caseSensitive: false)
+        .allMatches(quote.groups([1, 2, 3, 4]).whereType<String>().single)
+        .map((match) => match.group(0)!)
+        .toList();
+    return words.length >= 3 ? words.skip(words.length - 2).join(' ') : null;
+  }
 
   QueryPlan plan(
     SearchRequest request, {

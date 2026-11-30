@@ -54,6 +54,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final Set<String> _selectedAssetIds = <String>{};
   bool _openingSettings = false;
   String? _error;
+  String? _searchMessage;
   SerpApiQuota? _serpApiQuota;
   bool _serpApiQuotaLoading = false;
   bool _serpApiQuotaChecked = false;
@@ -161,6 +162,7 @@ class _SearchScreenState extends State<SearchScreen> {
       _navMode = _NavMode.all;
       _loading = true;
       _error = null;
+      _searchMessage = null;
       _assets = [];
       _submittedSearch = request;
       _filter = request.filter;
@@ -180,6 +182,7 @@ class _SearchScreenState extends State<SearchScreen> {
       setState(() {
         _assets = response.assets;
         _error = response.error;
+        _searchMessage = response.message;
       });
     } catch (_) {
       if (mounted && serial == _searchSerial) {
@@ -611,9 +614,15 @@ class _SearchScreenState extends State<SearchScreen> {
                           _tagFilter(),
                         ],
                       ],
-                      if (_error != null) ...[
+                      if (_error != null &&
+                          (!_hasSearched || _assets.isNotEmpty)) ...[
                         const SizedBox(height: 10),
                         _InlineMessage(message: _error!, error: true),
+                      ] else if (_hasSearched &&
+                          _assets.isNotEmpty &&
+                          _searchMessage != null) ...[
+                        const SizedBox(height: 10),
+                        _InlineMessage(message: _searchMessage!, error: false),
                       ],
                       const SizedBox(height: 14),
                     ],
@@ -1031,10 +1040,19 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
     if (_assets.isEmpty) {
-      return const SliverFillRemaining(
+      return SliverFillRemaining(
         hasScrollBody: false,
         child: Center(
-          child: Text('표시할 짤이 없어요', style: TextStyle(color: MemeTheme.muted)),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              _hasSearched
+                  ? _error ?? _searchMessage ?? '검색 조건에 맞는 짤이 없어요.'
+                  : '표시할 짤이 없어요',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: MemeTheme.muted),
+            ),
+          ),
         ),
       );
     }

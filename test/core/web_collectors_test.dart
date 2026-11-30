@@ -45,6 +45,43 @@ http.Response rpc(
 void main() {
   group('SerpApiMcpCollector', () {
     test(
+      'detects quota rejection without exposing provider error text',
+      () async {
+        for (final httpLimit in [true, false]) {
+          final client = MockClient((request) async {
+            final body = jsonDecode(request.body) as Map;
+            return switch (body['method']) {
+              'initialize' => rpc({'protocolVersion': '2025-06-18'}),
+              'notifications/initialized' => http.Response('', 202),
+              _ =>
+                httpLimit
+                    ? http.Response('', 429)
+                    : rpc({
+                        'isError': true,
+                        'content': [
+                          {
+                            'type': 'text',
+                            'text': 'You have run out of searches. private-debug-data',
+                          },
+                        ],
+                      }),
+            };
+          });
+          await expectLater(
+            SerpApiMcpCollector(client: client).call(plan(), 'test'),
+            throwsA(
+              isA<SerpApiSearchQuotaException>().having(
+                (e) => e.message,
+                'sanitized message',
+                'SerpApi search limit reached',
+              ),
+            ),
+          );
+        }
+      },
+    );
+
+    test(
       'uses the official stateful MCP sequence and GIF parameters',
       () async {
         final requests = <http.Request>[];

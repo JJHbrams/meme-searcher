@@ -276,6 +276,20 @@ void main() {
     }
   });
 
+  testWidgets('empty search distinguishes no matches from a provider error', (
+    tester,
+  ) async {
+    final services = _FakeServices()..searchAssets = const [];
+    await openApp(tester, services);
+    await searchFromHome(tester, 'no match');
+    expect(find.text('검색 조건에 맞는 짤이 없어요.'), findsOneWidget);
+
+    services.searchError = 'SerpApi 검색 한도에 걸려 Google 이미지를 가져오지 못했어요.';
+    await searchFromHome(tester, 'quota limit');
+    expect(find.text('검색 조건에 맞는 짤이 없어요.'), findsNothing);
+    expect(find.text(services.searchError!), findsOneWidget);
+  });
+
   for (final width in [1440.0, 390.0]) {
     testWidgets('media chips filter the submitted search at width $width', (
       tester,
@@ -775,6 +789,7 @@ class _FakeServices implements AppServices {
   List<MemeAsset> cached = const [];
   List<MemeAsset>? allAssets;
   List<MemeAsset>? searchAssets;
+  String? searchError;
   final deletedAssetIds = <String>[];
   int keptCopies = 0;
   int cachedReads = 0;
@@ -906,6 +921,7 @@ class _FakeServices implements AppServices {
       }).toList(),
       attempts: const [],
       scope: request.scope,
+      error: searchError,
     );
   }
 
