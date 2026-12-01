@@ -10,12 +10,15 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.ViewGroup
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -29,12 +32,14 @@ import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private val channelName = "dev.memesearcher.meme_searcher/media_actions"
     private val saveRequestCode = 41027
     private var pendingSave: PendingSave? = null
+    private var googleImagesSearch: GoogleImagesSearch? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -52,6 +57,28 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meme_searcher/google_images")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "search") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val url = call.argument<String>("url")?.trim().orEmpty()
+                val script = call.argument<String>("script")?.trim().orEmpty()
+                if (url.isEmpty() || script.isEmpty()) {
+                    result.error("invalid_argument", "url and script are required.", null)
+                    return@setMethodCallHandler
+                }
+                googleImagesSearch?.cancel()
+                googleImagesSearch = GoogleImagesSearch(this)
+                googleImagesSearch!!.start(url, script, result)
+            }
+    }
+
+    override fun onDestroy() {
+        googleImagesSearch?.cancel()
+        googleImagesSearch = null
+        super.onDestroy()
     }
 
     private fun copyToClipboard(call: MethodCall, result: MethodChannel.Result) {
@@ -307,6 +334,98 @@ class MainActivity : FlutterActivity() {
         const val APK_MIME = "application/vnd.android.package-archive"
         val SHA256_PATTERN = Regex("^[a-f0-9]{64}$")
         val VERSION_PATTERN = Regex("""^\d+\.\d+\.\d+\.\d+$""")
+    }
+}
+
+/** One bounded, UI-thread WebView transaction for Google Images extraction. */
+private class GoogleImagesSearch(
+    private val activity: Activity,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var webView: WebView? = null
+    private var callback: MethodChannel.Result? = null
+    private var done = false
+    private var deadline = 0L
+    private val poll = object : Runnable {
+        override fun run() {
+            if (done) return
+            val view = webView ?: return finish("{\"status\":\"unreadable\"}")
+            if (System.currentTimeMillis() >= deadline) return finish("{\"status\":\"unreadable\"}")
+            view.evaluateJavascript("(function(){try{return ($script)}catch(e){return {status:'unreadable'}}})()") { raw ->
+                val decoded = decode(raw)
+                val status = decoded?.optString("status")
+                if (status == "results" || status == "empty" || status == "captcha" || status == "unreadable") {
+                    finish(decoded.toString())
+                } else {
+                    handler.postDelayed(this, POLL_MS)
+                }
+            }
+        }
+    }
+    private var script: String = ""
+
+    fun start(url: String, syncScript: String, result: MethodChannel.Result) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        callback = result
+        script = syncScript
+        deadline = System.currentTimeMillis() + TIMEOUT_MS
+        val view = WebView(activity).apply {
+            layoutParams = ViewGroup.LayoutParams(1, 1)
+            alpha = 0.01f
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.allowUniversalAccessFromFileURLs = false
+            settings.allowFileAccessFromFileURLs = false
+            settings.mediaPlaybackRequiresUserGesture = true
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    request.isForMainFrame
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+            }
+        }
+        webView = view
+        (activity.window.decorView as? ViewGroup)?.addView(view)
+        view.loadUrl(url)
+        handler.postDelayed(poll, INITIAL_POLL_MS)
+    }
+
+    fun cancel() {
+        if (Looper.myLooper() == Looper.getMainLooper()) finish(null) else handler.post { finish(null) }
+    }
+
+    private fun finish(value: String?) {
+        if (done) return
+        done = true
+        handler.removeCallbacksAndMessages(null)
+        webView?.stopLoading()
+        (webView?.parent as? ViewGroup)?.removeView(webView)
+        webView?.destroy()
+        webView = null
+        val pending = callback
+        callback = null
+        if (value == null) pending?.error("cancelled", "Google 이미지 검색이 취소됐어요.", null)
+        else pending?.success(value)
+    }
+
+    private fun decode(raw: String): JSONObject? {
+        return try {
+            val first = JSONObject(raw)
+            if (first.has("status")) first else JSONObject(first.optString("value"))
+        } catch (_: Exception) {
+            try {
+                val unquoted = raw.removePrefix("\"").removeSuffix("\"").replace("\\\"", "\"")
+                JSONObject(unquoted)
+            } catch (_: Exception) { null }
+        }
+    }
+
+    private companion object {
+        const val INITIAL_POLL_MS = 250L
+        const val POLL_MS = 350L
+        const val TIMEOUT_MS = 20_000L
     }
 }
 
