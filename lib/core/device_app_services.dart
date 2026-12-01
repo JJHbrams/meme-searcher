@@ -20,6 +20,7 @@ import 'search_trace.dart';
 import 'collector_trace.dart';
 import 'serpapi_account.dart';
 import 'web_collectors.dart';
+import 'device_google_images.dart';
 import 'visual_matcher.dart';
 
 /// Device-local implementation. Web collectors deliberately remain injectable:
@@ -35,6 +36,7 @@ class DeviceAppServices implements AppServices {
     Future<void> Function(String)? verifyKey,
     Future<SerpApiQuota> Function(String)? fetchQuota,
     Future<List<MemeAsset>> Function(QueryPlan, String)? googleSearch,
+    Future<DeviceGoogleResult> Function(QueryPlan)? directGoogleSearch,
     Future<List<MemeAsset>> Function(QueryPlan)? naverSearch,
   }) : _bundle = bundle ?? rootBundle,
        _secureStorage = secureStorage ?? const FlutterSecureStorage(),
@@ -43,6 +45,7 @@ class DeviceAppServices implements AppServices {
        _store = store,
        _downloader = downloader ?? SafeMediaDownloader(),
        _googleSearch = googleSearch ?? SerpApiMcpCollector().call,
+       _directGoogleSearch = directGoogleSearch,
        _naverSearch = naverSearch ?? NaverImageCollector().call;
 
   final MemeCatalog catalog;
@@ -54,6 +57,7 @@ class DeviceAppServices implements AppServices {
   late final MemeFeedbackStore _feedback;
   SearchTraceStore? _traceStore;
   final Future<List<MemeAsset>> Function(QueryPlan, String)? _googleSearch;
+  final Future<DeviceGoogleResult> Function(QueryPlan)? _directGoogleSearch;
   final Future<List<MemeAsset>> Function(QueryPlan)? _naverSearch;
   final RankingService _ranking = const RankingService();
   final SafeMediaDownloader _downloader;
@@ -500,9 +504,38 @@ class DeviceAppServices implements AppServices {
   ) async {
     final groups = <List<MemeAsset>>[];
     final attempts = <SearchAttempt>[];
-    final key = google ? await readSerpApiKey() : null;
     final tasks = <Future<void>>[];
-    if (google && (_googleSearch == null || key == null || key.isEmpty)) {
+    if (google && _directGoogleSearch != null) {
+      tasks.add(() async {
+        try {
+          final direct = await _directGoogleSearch!(plan);
+          if (direct.status == DeviceGoogleStatus.results ||
+              direct.status == DeviceGoogleStatus.empty) {
+            await _collect('google', plan, () async => direct.assets, groups, attempts);
+            return;
+          }
+          await _collectLegacyGoogle(plan, groups, attempts);
+        } catch (_) {
+          await _collectLegacyGoogle(plan, groups, attempts);
+        }
+      }());
+    } else if (google) {
+      tasks.add(_collectLegacyGoogle(plan, groups, attempts));
+    }
+    if (naver && _naverSearch == null) {
+      attempts.add(
+        SearchAttempt(engine: 'naver', status: 'unavailable', query: plan.naverQuery),
+      );
+    } else if (naver) {
+      tasks.add(_collect('naver', plan, () => _naverSearch!(plan), groups, attempts));
+    }
+    await Future.wait(tasks);
+    return _CachedSearch(DateTime.now(), groups, attempts);
+  }
+
+  Future<void> _collectLegacyGoogle(QueryPlan plan, List<List<MemeAsset>> groups, List<SearchAttempt> attempts) async {
+    final key = await readSerpApiKey();
+    if (_googleSearch == null || key == null || key.isEmpty) {
       attempts.add(
         SearchAttempt(
           engine: 'google',
@@ -510,32 +543,13 @@ class DeviceAppServices implements AppServices {
           query: plan.providerQuery,
         ),
       );
-    } else if (google && key != null) {
-      tasks.add(
-        _collect(
+    } else {
+      await _collect(
           'google',
           plan,
           () => _googleSearch!(plan, key),
-          groups,
-          attempts,
-        ),
-      );
+          groups, attempts);
     }
-    if (naver && _naverSearch == null) {
-      attempts.add(
-        SearchAttempt(
-          engine: 'naver',
-          status: 'unavailable',
-          query: plan.naverQuery,
-        ),
-      );
-    } else if (naver) {
-      tasks.add(
-        _collect('naver', plan, () => _naverSearch!(plan), groups, attempts),
-      );
-    }
-    await Future.wait(tasks);
-    return _CachedSearch(DateTime.now(), groups, attempts);
   }
 
   Future<List<MemeAsset>> _probeVisual(
