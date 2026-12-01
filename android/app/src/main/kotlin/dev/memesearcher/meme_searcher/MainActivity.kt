@@ -70,11 +70,17 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (googleImagesSearch?.isActive == true) {
-                    result.error("busy", "다른 Google 이미지 검색이 진행 중이에요.", null)
+                    result.success("{\"status\":\"unreadable\",\"reason\":\"busy\"}")
+                    return@setMethodCallHandler
+                }
+                val parsed = try { Uri.parse(url) } catch (_: Exception) { null }
+                if (parsed == null || parsed.scheme != "https" ||
+                    parsed.host != "www.google.com" || parsed.path != "/search") {
+                    result.success("{\"status\":\"unreadable\",\"reason\":\"invalid_url\"}")
                     return@setMethodCallHandler
                 }
                 googleImagesSearch = GoogleImagesSearch(this)
-                googleImagesSearch!!.start(url, script, result)
+                googleImagesSearch!!.start(parsed.toString(), script, result)
             }
     }
 
@@ -396,9 +402,21 @@ private class GoogleImagesSearch(
             settings.mediaPlaybackRequiresUserGesture = true
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame
+                    if (request.isForMainFrame) {
+                        val uri = request.url
+                        if (uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/sorry/") {
+                            finish("{\"status\":\"captcha\"}")
+                        }
+                        true
+                    } else false
                 @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                    if (url.startsWith("https://www.google.com/sorry/")) finish("{\"status\":\"captcha\"}")
+                    return true
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) finish("{\"status\":\"unreadable\"}")
+                }
             }
         }
         webView = view
