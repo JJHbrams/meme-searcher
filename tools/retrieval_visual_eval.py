@@ -284,7 +284,11 @@ def score(args: argparse.Namespace) -> None:
             # set with no acceptable asset, U = unavailable/partially unseen.
             if "P" in judgements:
                 arm_status[arm_name] = "H"
-            elif meta.get("provider_status", "unknown") != "ok" or meta["missing_preview_count"] or not judgements or "U" in judgements:
+            elif meta.get("provider_status", "unknown") != "ok":
+                arm_status[arm_name] = "U"
+            elif meta["empty"]:
+                arm_status[arm_name] = "M"
+            elif meta["missing_preview_count"] or not judgements or "U" in judgements:
                 arm_status[arm_name] = "U"
             else:
                 arm_status[arm_name] = "M"
