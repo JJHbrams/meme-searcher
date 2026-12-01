@@ -3,25 +3,69 @@
 import 'meme_source_policy.dart';
 import 'models.dart';
 import 'query_plan.dart';
+import 'search_trace.dart';
+import 'retrieval_version.dart';
 
 class RankingService {
   const RankingService();
 
   static const maxProbes = 12;
 
-  List<MemeAsset> mergeAndRank(List<List<MemeAsset>> groups, QueryPlan plan) {
+  List<MemeAsset> mergeAndRank(List<List<MemeAsset>> groups, QueryPlan plan) =>
+      _mergeAndRank(groups, plan, events: null);
+
+  /// Same merge and rank as [mergeAndRank], but also records each
+  /// candidate's lineage: collection, hidden-source rejection, dedup loss,
+  /// and final ranked position. Diagnostics only; the returned assets are
+  /// identical to what [mergeAndRank] would produce for the same input.
+  RankedTrace mergeAndRankTraced(List<List<MemeAsset>> groups, QueryPlan plan) {
+    final events = <CandidateTraceEvent>[];
+    final assets = _mergeAndRank(groups, plan, events: events);
+    for (var i = 0; i < assets.length; i++) {
+      final asset = assets[i];
+      events.add(
+        CandidateTraceEvent(
+          candidateKey: candidateKey(asset),
+          engine: asset.primaryEngine,
+          stage: CandidateTraceStage.ranked,
+          position: i,
+        ),
+      );
+    }
+    return RankedTrace(assets: assets, events: List.unmodifiable(events));
+  }
+
+  List<MemeAsset> _mergeAndRank(
+    List<List<MemeAsset>> groups,
+    QueryPlan plan, {
+    required List<CandidateTraceEvent>? events,
+  }) {
     final merged = <String, MemeAsset>{};
     final hidden = <String>{};
     for (final group in groups) {
       for (final candidate in group) {
-        final url = candidate.isPreviewOnly
-            ? candidate.previewUrl
-            : candidate.originalUrl;
-        final address = canonicalOriginalUrl(url ?? '');
-        final key = address.isEmpty ? 'local:${candidate.id}' : address;
+        final key = candidateKey(candidate);
+        events?.add(
+          CandidateTraceEvent(
+            candidateKey: key,
+            engine: candidate.primaryEngine.isEmpty
+                ? (candidate.isWeb ? 'web' : 'local')
+                : candidate.primaryEngine,
+            stage: CandidateTraceStage.collected,
+            title: sanitizeTraceText(candidate.title),
+          ),
+        );
         if (hasHiddenMemeSource(candidate)) {
           hidden.add(key);
           merged.remove(key);
+          events?.add(
+            CandidateTraceEvent(
+              candidateKey: key,
+              engine: candidate.primaryEngine,
+              stage: CandidateTraceStage.hiddenSource,
+              reason: 'hidden-source',
+            ),
+          );
         }
         if (hidden.contains(key)) continue;
         final existing = merged[key];
@@ -42,10 +86,30 @@ class RankingService {
         final winner = cheapScore(candidate, plan) > cheapScore(existing, plan)
             ? candidate
             : existing;
+        final loser = identical(winner, candidate) ? existing : candidate;
+        events?.add(
+          CandidateTraceEvent(
+            candidateKey: candidateKey(loser),
+            engine: loser.primaryEngine,
+            stage: CandidateTraceStage.dedupedAway,
+            reason: 'merged-into-same-url',
+          ),
+        );
         merged[key] = winner.copyWith(engines: engines, providerRanks: ranks);
       }
     }
     return rank(merged.values.toList(), plan);
+  }
+
+  /// The dedup/trace identity used throughout ranking and diagnostics: the
+  /// canonical original (or preview-only) URL, or a local id when neither
+  /// candidate has one.
+  static String candidateKey(MemeAsset candidate) {
+    final url = candidate.isPreviewOnly
+        ? candidate.previewUrl
+        : candidate.originalUrl;
+    final address = canonicalOriginalUrl(url ?? '');
+    return address.isEmpty ? 'local:${candidate.id}' : address;
   }
 
   List<MemeAsset> rank(List<MemeAsset> candidates, QueryPlan plan) {
@@ -53,6 +117,40 @@ class RankingService {
         .map((asset) => asset.copyWith(rankingScore: cheapScore(asset, plan)))
         .toList(growable: false);
     scored.sort(_stableCompare);
+    // For an ambiguous request, give a comparably relevant second form a
+    // place in the first row when all three would otherwise repeat one form.
+    final intent = plan.memeIntent;
+    if (scored.length > 3 &&
+        intent != null &&
+        intent.likelyCategories.length > 1 &&
+        plan.googleRecentDays == null &&
+        plan.familyId == null) {
+      final form = VersionRequest.observed(scored.first.title);
+      if (form != null &&
+          scored
+              .take(3)
+              .every(
+                (a) => a.isWeb && VersionRequest.observed(a.title) == form,
+              )) {
+        final third = scored[2];
+        final alternative = scored.indexWhere((a) {
+          final other = VersionRequest.observed(a.title);
+          return a.isWeb &&
+              other != null &&
+              other != form &&
+              intent.candidateScore(a) >= 35 &&
+              !_commercial(a) &&
+              a.rankingScore >= third.rankingScore - 18;
+        }, 3);
+        if (alternative >= 0) {
+          final candidate = scored[alternative];
+          for (var i = alternative; i > 2; i--) {
+            scored[i] = scored[i - 1];
+          }
+          scored[2] = candidate;
+        }
+      }
+    }
     if (plan.googleRecentDays == null ||
         scored.length < 4 ||
         !scored
@@ -262,4 +360,11 @@ class RankingService {
           r'\b(products?|merch(?:andise)?|kindle|isbn|hardcover|paperback|books?|bookstore)\b',
         ).hasMatch(text);
   }
+}
+
+/// The ranked assets alongside the full candidate lineage that produced them.
+class RankedTrace {
+  const RankedTrace({required this.assets, required this.events});
+  final List<MemeAsset> assets;
+  final List<CandidateTraceEvent> events;
 }

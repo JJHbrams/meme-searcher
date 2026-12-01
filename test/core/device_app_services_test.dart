@@ -9,6 +9,7 @@ import 'package:meme_searcher/core/device_app_services.dart';
 import 'package:meme_searcher/core/local_library_store.dart';
 import 'package:meme_searcher/core/models.dart';
 import 'package:meme_searcher/core/query_plan.dart';
+import 'package:meme_searcher/core/search_trace.dart';
 import 'package:meme_searcher/core/serpapi_account.dart';
 import 'package:meme_searcher/core/web_collectors.dart';
 
@@ -116,47 +117,37 @@ void main() {
         store: store,
         googleSearch: (plan, _) async {
           google.add(plan);
-          if (!plan.relaxedDialogue) {
-            return const [
-              MemeAsset(
-                id: 'initial-gif',
-                title: 'initial',
-                origin: 'web',
-                format: 'GIF',
-              ),
-            ];
-          }
-          return const [
-            MemeAsset(
-              id: 'related',
-              title: '어서 타 짤 자동차 패러디',
-              origin: 'web',
-              format: 'PNG',
-            ),
-            MemeAsset(
-              id: 'no-tag',
-              title: '어서 타 짤 자동차',
-              origin: 'web',
-              format: 'PNG',
-            ),
-            MemeAsset(
-              id: 'wrong-type',
-              title: '어서 타 짤 자동차 패러디',
-              origin: 'web',
-              format: 'GIF',
-            ),
-            MemeAsset(
-              id: 'wrong-quote',
-              title: '자동차 패러디 짤',
-              origin: 'web',
-              format: 'PNG',
-            ),
-          ];
+          return const [];
         },
         naverSearch: (plan) async {
           naver.add(plan);
           return plan.relaxedDialogue
-              ? const []
+              ? const [
+                  MemeAsset(
+                    id: 'related',
+                    title: '어서 타 짤 자동차 패러디',
+                    origin: 'web',
+                    format: 'PNG',
+                  ),
+                  MemeAsset(
+                    id: 'no-tag',
+                    title: '어서 타 짤 자동차',
+                    origin: 'web',
+                    format: 'PNG',
+                  ),
+                  MemeAsset(
+                    id: 'wrong-type',
+                    title: '어서 타 짤 자동차 패러디',
+                    origin: 'web',
+                    format: 'GIF',
+                  ),
+                  MemeAsset(
+                    id: 'wrong-quote',
+                    title: '자동차 패러디 짤',
+                    origin: 'web',
+                    format: 'PNG',
+                  ),
+                ]
               : const [
                   MemeAsset(
                     id: 'naver-initial-gif',
@@ -181,14 +172,13 @@ void main() {
         result.attempts.map((attempt) => attempt.engine),
         isNot(contains('library')),
       );
-      expect(google.map((plan) => plan.relaxedDialogue), [false, true]);
+      expect(google.map((plan) => plan.relaxedDialogue), [false]);
       expect(naver.map((plan) => plan.relaxedDialogue), [false, true]);
-      expect(google.last.providerQuery, '어서타 밈 자동차 패러디');
       expect(naver.last.naverQuery, '어서타 짤 자동차 패러디');
       expect(google.last.filter, MediaFilter.staticImage);
 
       expect((await app.search(request)).assets.single.id, 'related');
-      expect(google, hasLength(2));
+      expect(google, hasLength(1));
       expect(naver, hasLength(2));
     },
   );
@@ -277,7 +267,7 @@ void main() {
       expect(result.assets, isEmpty);
       expect(result.error, isNull);
       expect(result.message, '검색 조건에 맞는 짤이 없어요.');
-      expect(result.attempts, hasLength(4));
+      expect(result.attempts, hasLength(3));
       expect(
         result.attempts.map((attempt) => attempt.query),
         contains('left here meme'),
@@ -529,6 +519,40 @@ void main() {
       'legacy',
     ]);
     expect(await legacy.recentSearches(), isEmpty);
+  });
+
+  test('a search with tracing disabled records nothing', () async {
+    await services.search(
+      const SearchRequest(
+        query: '좋다 지금 간다 기다려라',
+        scope: SearchScope.library,
+        trace: false,
+        tags: ['헬다2'],
+      ),
+    );
+    expect(await services.recentSearchTraces(), isEmpty);
+  });
+
+  test('an opt-in traced search records candidate lineage locally', () async {
+    final response = await services.search(
+      const SearchRequest(
+        query: '좋다 지금 간다 기다려라',
+        scope: SearchScope.library,
+        tags: ['헬다2'],
+        trace: true,
+      ),
+    );
+    expect(response.assets, isNotEmpty);
+    final traces = await services.recentSearchTraces();
+    expect(traces, hasLength(1));
+    final trace = traces.single;
+    expect(trace.query, isNotEmpty);
+    expect(trace.attempts, isNotEmpty);
+    expect(
+      trace.events.where((e) => e.stage == CandidateTraceStage.ranked),
+      isNotEmpty,
+    );
+    expect(trace.rankedCandidates, isNotEmpty);
   });
 
   final shouldRunLive =

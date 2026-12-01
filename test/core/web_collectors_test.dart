@@ -5,8 +5,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:meme_searcher/core/catalog.dart';
+import 'package:meme_searcher/core/collector_trace.dart';
 import 'package:meme_searcher/core/models.dart';
 import 'package:meme_searcher/core/query_plan.dart';
+import 'package:meme_searcher/core/ranking_service.dart';
 import 'package:meme_searcher/core/web_collectors.dart';
 
 QueryPlan plan({
@@ -283,6 +285,122 @@ void main() {
       expect(results[1].originalUrl, 'https://cdn.example/second.png');
     },
   );
+
+  test(
+    'collector trace is scoped, opaque, and preserves raw provider ranks',
+    () async {
+      const html = r'''
+      {"originalUrl":"https:\/\/cdn.example\/bad.png","title":"wrong"}
+      {"originalUrl":"https:\/\/cdn.example\/good.png","title":"approved"}
+      {"originalUrl":"https:\/\/cdn.example\/good.png","title":"approved duplicate"}
+    ''';
+      final events = <CollectorTraceEvent>[];
+      final rows = await CollectorTrace.capture(
+        () => NaverImageCollector(
+          client: MockClient((_) async => http.Response(html, 200)),
+        ).call(plan(coreTerms: ['approved'])),
+        onEvent: events.add,
+      );
+
+      expect(rows.single.originalProviderRank, 2);
+      final returned = events.singleWhere(
+        (event) => event.outcome == 'returned',
+      );
+      expect(returned.rawRank, 2);
+      expect(returned.candidateId, matches(RegExp(r'^[a-f0-9]{64}$')));
+      expect(returned.candidateId, isNot(contains('cdn.example')));
+      expect(
+        events.where((event) => event.outcome == 'concept-miss').single.rawRank,
+        1,
+      );
+      expect(
+        events.where((event) => event.outcome == 'duplicate').single.rawRank,
+        3,
+      );
+
+      final outside = <CollectorTraceEvent>[];
+      CollectorTrace.emit(
+        const CollectorTraceEvent(
+          engine: 'naver',
+          rawRank: 1,
+          pass: 1,
+          outcome: 'outside',
+        ),
+      );
+      expect(outside, isEmpty);
+    },
+  );
+
+  test(
+    'Naver challenge documents are provider failures, not empty results',
+    () async {
+      final events = <CollectorTraceEvent>[];
+      await expectLater(
+        CollectorTrace.capture(
+          () => NaverImageCollector(
+            client: MockClient(
+              (_) async => http.Response(
+                '<html>비정상적인 접근이 감지되었습니다</html>',
+                200,
+                headers: const {'content-type': 'text/html; charset=utf-8'},
+              ),
+            ),
+          ).call(plan()),
+          onEvent: events.add,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'sanitized failure',
+            'Naver image search failed',
+          ),
+        ),
+      );
+      expect(events.single.outcome, 'challenge');
+    },
+  );
+
+  test(
+    'a hidden duplicate survives collection to veto its public twin',
+    () async {
+      const html = r'''
+      {"originalUrl":"https:\/\/cdn.example\/same.gif","title":"approved"}
+      {"originalUrl":"https:\/\/cdn.example\/same.gif","link":"https:\/\/ilbe.com\/post","title":"unrelated"}
+    ''';
+      final events = <CollectorTraceEvent>[];
+      final search = plan(coreTerms: ['approved']);
+      final rows = await CollectorTrace.capture(
+        () => NaverImageCollector(
+          client: MockClient((_) async => http.Response(html, 200)),
+        ).call(search),
+        onEvent: events.add,
+      );
+      expect(rows, hasLength(2));
+      expect(events.any((event) => event.outcome == 'hidden-source'), isTrue);
+      expect(const RankingService().mergeAndRank([rows], search), isEmpty);
+    },
+  );
+
+  test('Naver records the raw rank of an exact-result overflow', () async {
+    final html = StringBuffer();
+    for (var index = 1; index <= 33; index++) {
+      html.write(
+        '{"originalUrl":"https://cdn.example/$index.png","title":"approved $index"}',
+      );
+    }
+    final events = <CollectorTraceEvent>[];
+    final rows = await CollectorTrace.capture(
+      () => NaverImageCollector(
+        client: MockClient((_) async => http.Response(html.toString(), 200)),
+      ).call(plan(coreTerms: ['approved'])),
+      onEvent: events.add,
+    );
+    expect(rows, hasLength(32));
+    final overflow = events.singleWhere(
+      (event) => event.outcome == 'cap' && event.rawRank == 33,
+    );
+    expect(overflow.candidateId, matches(RegExp(r'^[a-f0-9]{64}$')));
+  });
 
   test(
     'Naver applies required context, core, and tag concept filters',

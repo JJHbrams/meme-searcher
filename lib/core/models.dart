@@ -371,6 +371,10 @@ class SearchRequest {
     this.tags = const [],
     this.favoritesOnly = false,
     this.recentOnly = false,
+    this.trace = const bool.fromEnvironment(
+      'MEME_SEARCH_TRACE',
+      defaultValue: true,
+    ),
   });
 
   final String query;
@@ -380,6 +384,10 @@ class SearchRequest {
   final List<String> tags;
   final bool favoritesOnly;
   final bool recentOnly;
+
+  /// When true, this search's candidate lineage and provider
+  /// outcomes are recorded to the local, bounded diagnostic trace sink.
+  final bool trace;
 
   String get fullQuery => [
     query.trim(),

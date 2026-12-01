@@ -1,0 +1,96 @@
+{
+  "baseline": "a780b5b55444c615eb3d024d1159d1afe8e8fbfc",
+  "registeredBeforeCollection": true,
+  "scope": "web",
+  "format": "all",
+  "similar": false,
+  "metric": "Per-query one or more visually acceptable assets among first 3. Mask ranking/version during pooled labeling. Report raw wins/losses/ties incl empty, unavailable providers and unjudgeable separately. No query replacement or retuning on this set.",
+  "googleRequestCap": 12,
+  "queries": [
+    {
+      "id": "q01",
+      "intent": "scene",
+      "query": "오겡끼데스까 원본",
+      "positive": "러브레터의 히로코가 설원에서 외치는 해당 장면 또는 그 화면을 그대로 쓴 자막·크롭",
+      "negative": "배우 프로필, 포스터, 재연"
+    },
+    {
+      "id": "q02",
+      "intent": "scene",
+      "query": "Here's Johnny 원본",
+      "positive": "The Shining에서 잭이 부서진 문틈으로 얼굴을 내민 컷",
+      "negative": "다른 잭 니콜슨 사진, 코스프레"
+    },
+    {
+      "id": "q03",
+      "intent": "scene",
+      "query": "니가 가라 하와이",
+      "positive": "영화 친구에서 동수가 준석과 대화하며 해당 말을 하는 원작 컷. 대사 자막 또는 출처와 같은 장면으로 확인",
+      "negative": "하와이 여행, 영화 포스터, 다른 장면, 재연"
+    },
+    {
+      "id": "q04",
+      "intent": "template",
+      "query": "Gru's Plan 템플릿",
+      "positive": "그루가 보드 앞에서 계획을 설명하다가 마지막 내용을 보고 돌아보는 여러 컷 구도 또는 그 구도의 빈 템플릿",
+      "negative": "미니언즈 영화 포스터, 일반 그루 사진"
+    },
+    {
+      "id": "q05",
+      "intent": "template",
+      "query": "Boardroom Meeting Suggestion",
+      "positive": "회의 때 직원이 의견을 냈다가 창밖으로 던져지는 짧은 만화의 여러 컷 또는 그 구도 변형",
+      "negative": "실제 회의실·창문 사진, 다른 회의 만화"
+    },
+    {
+      "id": "q06",
+      "intent": "template",
+      "query": "Left Exit 12 Off Ramp",
+      "positive": "차가 도로 분기에서 우측 출구로 급히 꺾이는 그 합성 구도와 표지판",
+      "negative": "일반 출구 사진"
+    },
+    {
+      "id": "q07",
+      "intent": "remix",
+      "query": "마네킹 챌린지",
+      "positive": "여러 사람이 행동 중인 자세로 고정된 참여 장면. 단일 이미지면 행사 캡션·출처도 일치해야 함",
+      "negative": "상점 마네킹, 음반 커버"
+    },
+    {
+      "id": "q08",
+      "intent": "remix",
+      "query": "bottle cap challenge",
+      "positive": "발차기로 병뚜껑을 여는 시도 또는 그 동작이 명확한 패러디",
+      "negative": "병뚜껑 상품·사람 증명사진"
+    },
+    {
+      "id": "q09",
+      "intent": "remix",
+      "query": "아무노래 챌린지",
+      "positive": "지코 곡의 지정된 안무를 수행하는 참여자 컷. 동작 또는 참여 영상 출처로 확인",
+      "negative": "앨범 커버·홍보 포스터"
+    },
+    {
+      "id": "q10",
+      "intent": "phrase",
+      "query": "shut up and take my money",
+      "positive": "Futurama 프라이가 지폐를 손에 쥐고 내밀거나 그 반응을 명확히 재현한 이미지",
+      "negative": "현금 상품 사진·일반 캐릭터 사진"
+    },
+    {
+      "id": "q11",
+      "intent": "phrase",
+      "query": "갑분싸 짤",
+      "positive": "갑자기 대화·분위기가 식어 어색해진 반응을 표정/행동 또는 해당 이미지의 캡션으로 전달",
+      "negative": "사전 뜻풀이·기사 헤더·온도계"
+    },
+    {
+      "id": "q12",
+      "intent": "subject",
+      "query": "John Cena",
+      "positive": "손을 얼굴 앞으로 흔드는 You Can't See Me, 보이지 않음 농담, 또는 아이스크림을 들고 말하는 Bing Chilling 밈으로 시각/캡션 확인",
+      "negative": "일반 레슬링 초상, 경기 헤더, 상품 사진"
+    }
+  ],
+  "selectionNote": "Before provider collection, replaced two cataloged templates (Two Buttons and Change My Mind) following dictionary overlap screen. No observed ranks informed the replacements."
+}

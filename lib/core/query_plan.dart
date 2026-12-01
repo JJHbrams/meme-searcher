@@ -1,6 +1,7 @@
 import 'catalog.dart';
 import 'meme_search_rules.dart';
 import 'models.dart';
+import 'retrieval_version.dart';
 
 String compactMemeText(String value) => value
     .toLowerCase()
@@ -77,6 +78,22 @@ class QueryPlan {
       ...requiredContext,
       ...tagTerms,
     ].map(compactMemeText).every(value.contains);
+  }
+
+  bool matchesRequiredWebTerms(MemeAsset asset) {
+    if (tagTerms.isEmpty && requiredContext.isEmpty) return true;
+    final value = compactMemeText(
+      [
+        asset.title,
+        _decodedPath(asset.sourceUrl),
+        _decodedPath(asset.originalUrl),
+        ...asset.tags.map((tag) => tag.label),
+      ].join(' '),
+    );
+    return [
+      ...tagTerms,
+      ...requiredContext,
+    ].every((term) => value.contains(compactMemeText(term)));
   }
 
   static String _decodedPath(String? url) {
@@ -173,7 +190,8 @@ class QueryPlanner {
     }
     final searchedAt = now ?? DateTime.now();
     final phrase = learnedScene ?? lookupQuery ?? words.join(' ');
-    final normalized = compactMemeText(phrase);
+    final version = VersionRequest.parse(phrase);
+    final normalized = compactMemeText(version.subject);
     final tagTerms = <String>[];
     final tagIds = <String>[];
     for (final raw in rawTags) {
@@ -208,12 +226,14 @@ class QueryPlanner {
       if (request.similar) ...?family?.similarAliases,
     ];
     final memeIntent =
-        phrase.isNotEmpty && family == null && learnedScene == null
+        phrase.isNotEmpty &&
+            (family == null || version.versions.isNotEmpty) &&
+            learnedScene == null
         ? MemeSearchIntent.resolve(phrase, searchedAt)
         : null;
     final terms = <String>[
       if (phrase.isNotEmpty)
-        memeIntent?.googleQuery ??
+        (version.versions.isNotEmpty ? phrase : memeIntent?.googleQuery) ??
             (memeIntent == null || memeIntent.isUnregisteredKoreanDialogue
                 ? phrase
                 : addDefaultMemeCue(phrase, koreanCue: '밈')),
@@ -251,11 +271,11 @@ class QueryPlanner {
       '디시콘',
     };
     final english = RegExp(r'[a-z0-9]{3,}')
-        .allMatches(phrase.toLowerCase())
+        .allMatches(version.subject.toLowerCase())
         .map((match) => match.group(0)!)
         .where((term) => !generic.contains(term));
-    final korean = RegExp(r'[가-힣]').hasMatch(phrase)
-        ? [compactMemeText(phrase)]
+    final korean = RegExp(r'[가-힣]').hasMatch(version.subject)
+        ? [compactMemeText(version.subject)]
         : const <String>[];
     final learnedTerms = learnedScene == null
         ? const <String>[]
@@ -266,7 +286,9 @@ class QueryPlanner {
                 .where((term) => !generic.contains(term)),
           );
     final naverBase =
-        memeIntent?.naverQuery ??
+        (version.versions.isNotEmpty
+            ? addDefaultMemeCue(phrase)
+            : memeIntent?.naverQuery) ??
         (memeIntent == null ? null : addDefaultMemeCue(phrase));
     final providerQuery = _providerQuery(terms, request.filter);
     final naverQuery = naverBase == null
@@ -291,8 +313,11 @@ class QueryPlanner {
       memeIntent: memeIntent,
       searchedAt: searchedAt,
       googleRecentDays:
-          rawTags.isEmpty &&
-              (memeIntent?.looksLikeUnregisteredName(phrase) ?? false)
+          version.period == RetrievalPeriod.recent ||
+              (version.period == null &&
+                  rawTags.isEmpty &&
+                  version.versions.isEmpty &&
+                  (memeIntent?.looksLikeUnregisteredName(phrase) ?? false))
           ? 30
           : null,
     );

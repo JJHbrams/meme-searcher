@@ -1,0 +1,661 @@
+{
+  "date": "2026-12-01",
+  "baselineRevision": "a780b5b55444c615eb3d024d1159d1afe8e8fbfc",
+  "holdoutSha256": "86c6031e2361d912a53903d69a4f949fee80685590027d56273ccc24ed0c34b2",
+  "provider": "Naver Image Search. Both arms replayed the same unmodified cached provider HTML with independent empty user drawers. No Google results were used.",
+  "protocol": "Twelve pre-registered queries outside the 95 reference cases. Pool and shuffle top three by query, label before revealing version or rank. Image-first with original source captions allowed only by the query rubric. Provider OK and zero displayed counts as a miss. Provider unavailable is excluded from the paired denominator.",
+  "labelsSha256": "46a7e575f36c40a1669c4e0e9f1c26ed67e7c8c6abbbfd7ff735392003cab309",
+  "visualPool": {
+    "downloaded": 26,
+    "not-downloaded: HTTPError": 1,
+    "not-downloaded: too-large": 1
+  },
+  "counts": {
+    "baseline": {
+      "miss": 5,
+      "hit": 6,
+      "unavailable": 1
+    },
+    "candidate": {
+      "miss": 5,
+      "hit": 6,
+      "unavailable": 1
+    }
+  },
+  "collectorOutcomes": {
+    "naver.concept-miss": 169,
+    "naver.cap": 93,
+    "naver.returned": 236,
+    "naver.invalid-url": 2
+  },
+  "providerNote": "q12 was unavailable after Naver restricted the live capture. Its missing replay fixture is not evidence of zero search results.",
+  "queries": [
+    {
+      "id": "q01",
+      "query": "오겡끼데스까 원본",
+      "intent": "scene",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "db8a99c25ad4b4764aac75361d2e7b53a6fe122c54cbbac0b7aec2f4627892a3"
+      ],
+      "baselineReturned": 0,
+      "candidateReturned": 0,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 50
+        }
+      ],
+      "baseline": {
+        "hitAt3": "miss",
+        "top3": []
+      },
+      "candidate": {
+        "hitAt3": "miss",
+        "top3": []
+      }
+    },
+    {
+      "id": "q02",
+      "query": "Here's Johnny 원본",
+      "intent": "scene",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "1f52cade6848a11df532599a919748f89897a04a184347bf971a0ea2d454c1f6"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.cap": 15,
+          "naver.concept-miss": 3,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q02-01",
+            "judgement": "N",
+            "reason": "door parody not The Shining film frame"
+          },
+          {
+            "rank": 2,
+            "label": "Q02-02",
+            "judgement": "N",
+            "reason": "cartoon chainsaw parody not door-frame scene"
+          },
+          {
+            "rank": 3,
+            "label": "Q02-03",
+            "judgement": "N",
+            "reason": "cat photo"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q02-01",
+            "judgement": "N",
+            "reason": "door parody not The Shining film frame"
+          },
+          {
+            "rank": 2,
+            "label": "Q02-02",
+            "judgement": "N",
+            "reason": "cartoon chainsaw parody not door-frame scene"
+          },
+          {
+            "rank": 3,
+            "label": "Q02-03",
+            "judgement": "N",
+            "reason": "cat photo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q03",
+      "query": "니가 가라 하와이",
+      "intent": "scene",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "60e70be649c964c8c2904c0fcb917b378d62850ea89b7a4cc7ca5b3df6ba51d0"
+      ],
+      "baselineReturned": 28,
+      "candidateReturned": 28,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 22,
+          "naver.returned": 28
+        }
+      ],
+      "baseline": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q03-02",
+            "judgement": "N",
+            "reason": "TV reaction frame not Friends scene"
+          },
+          {
+            "rank": 2,
+            "label": "Q03-03",
+            "judgement": "N",
+            "reason": "illustrated portrait not Friends scene"
+          },
+          {
+            "rank": 3,
+            "label": "Q03-01",
+            "judgement": "N",
+            "reason": "swimming photo not Friends scene"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q03-02",
+            "judgement": "N",
+            "reason": "TV reaction frame not Friends scene"
+          },
+          {
+            "rank": 2,
+            "label": "Q03-03",
+            "judgement": "N",
+            "reason": "illustrated portrait not Friends scene"
+          },
+          {
+            "rank": 3,
+            "label": "Q03-01",
+            "judgement": "N",
+            "reason": "swimming photo not Friends scene"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q04",
+      "query": "Gru's Plan 템플릿",
+      "intent": "template",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "d7eff819c795b690b4681fa2497e1e19626f411cec072ae0d40c854847be5bac"
+      ],
+      "baselineReturned": 0,
+      "candidateReturned": 0,
+      "candidateCollectorCounts": [
+        {}
+      ],
+      "baseline": {
+        "hitAt3": "miss",
+        "top3": []
+      },
+      "candidate": {
+        "hitAt3": "miss",
+        "top3": []
+      }
+    },
+    {
+      "id": "q05",
+      "query": "Boardroom Meeting Suggestion",
+      "intent": "template",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "4c04d0fef293b62c5c99ae382eaae69911257de0920feaefd4f4755b6c492d28"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 6,
+          "naver.cap": 12,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q05-01",
+            "judgement": "P",
+            "reason": "multi-panel boardroom throw-out comic"
+          },
+          {
+            "rank": 2,
+            "label": "Q05-02",
+            "judgement": "N",
+            "reason": "generic meeting stock photo"
+          },
+          {
+            "rank": 3,
+            "label": "Q05-03",
+            "judgement": "N",
+            "reason": "generic meeting illustration"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q05-01",
+            "judgement": "P",
+            "reason": "multi-panel boardroom throw-out comic"
+          },
+          {
+            "rank": 2,
+            "label": "Q05-02",
+            "judgement": "N",
+            "reason": "generic meeting stock photo"
+          },
+          {
+            "rank": 3,
+            "label": "Q05-03",
+            "judgement": "N",
+            "reason": "generic meeting illustration"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q06",
+      "query": "Left Exit 12 Off Ramp",
+      "intent": "template",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "b7c037148172c6c0382f3e5688078d1778d0fde29dcbd05f47d42d5145f8bf3a"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 2,
+          "naver.cap": 16,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q06-01",
+            "judgement": "P",
+            "reason": "recognizable exit-12 drifting-car template"
+          },
+          {
+            "rank": 2,
+            "label": "Q06-03",
+            "judgement": "P",
+            "reason": "recognizable exit-12 template remix"
+          },
+          {
+            "rank": 3,
+            "label": "Q06-02",
+            "judgement": "N",
+            "reason": "ordinary road-sign map image"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q06-01",
+            "judgement": "P",
+            "reason": "recognizable exit-12 drifting-car template"
+          },
+          {
+            "rank": 2,
+            "label": "Q06-03",
+            "judgement": "P",
+            "reason": "recognizable exit-12 template remix"
+          },
+          {
+            "rank": 3,
+            "label": "Q06-02",
+            "judgement": "N",
+            "reason": "ordinary road-sign map image"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q07",
+      "query": "마네킹 챌린지",
+      "intent": "remix",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "64dda43144f7766a3a884b1ca0f44dc0ba4fc4a4145a2c28f8b62b6230b55638"
+      ],
+      "baselineReturned": 11,
+      "candidateReturned": 14,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 36,
+          "naver.returned": 14
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q07-01",
+            "judgement": "P",
+            "reason": "posed group scene and allowed caption confirms mannequin challenge"
+          },
+          {
+            "rank": 2,
+            "label": "Q07-05",
+            "judgement": "U",
+            "reason": "preview unavailable"
+          },
+          {
+            "rank": 3,
+            "label": "Q07-03",
+            "judgement": "P",
+            "reason": "posed group frame and allowed caption confirms mannequin challenge"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q07-01",
+            "judgement": "P",
+            "reason": "posed group scene and allowed caption confirms mannequin challenge"
+          },
+          {
+            "rank": 2,
+            "label": "Q07-02",
+            "judgement": "N",
+            "reason": "mannequin composite rather than participation scene"
+          },
+          {
+            "rank": 3,
+            "label": "Q07-04",
+            "judgement": "N",
+            "reason": "game screenshot not a participation scene"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q08",
+      "query": "bottle cap challenge",
+      "intent": "remix",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "e43e51a351d5eaacb8332f9d86fee161014af473579626774200220aa2386114"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 3,
+          "naver.cap": 15,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q08-03",
+            "judgement": "P",
+            "reason": "video frame clearly attempts a cap kick"
+          },
+          {
+            "rank": 2,
+            "label": "Q08-01",
+            "judgement": "N",
+            "reason": "bottle image without bottle-cap kick action"
+          },
+          {
+            "rank": 3,
+            "label": "Q08-02",
+            "judgement": "P",
+            "reason": "clear kick-the-cap parody"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q08-03",
+            "judgement": "P",
+            "reason": "video frame clearly attempts a cap kick"
+          },
+          {
+            "rank": 2,
+            "label": "Q08-01",
+            "judgement": "N",
+            "reason": "bottle image without bottle-cap kick action"
+          },
+          {
+            "rank": 3,
+            "label": "Q08-02",
+            "judgement": "P",
+            "reason": "clear kick-the-cap parody"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q09",
+      "query": "아무노래 챌린지",
+      "intent": "remix",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "dcb4a51ccb5ba8a427228a0ee4a191460c30961d899d775b07eec4278d9e1b96"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 1,
+          "naver.cap": 17,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q09-01",
+            "judgement": "P",
+            "reason": "dance participation frame and allowed caption confirms Any Song challenge"
+          },
+          {
+            "rank": 2,
+            "label": "Q09-02",
+            "judgement": "P",
+            "reason": "dance participation frame and allowed caption confirms Any Song challenge"
+          },
+          {
+            "rank": 3,
+            "label": "Q09-03",
+            "judgement": "U",
+            "reason": "preview unavailable"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q09-01",
+            "judgement": "P",
+            "reason": "dance participation frame and allowed caption confirms Any Song challenge"
+          },
+          {
+            "rank": 2,
+            "label": "Q09-02",
+            "judgement": "P",
+            "reason": "dance participation frame and allowed caption confirms Any Song challenge"
+          },
+          {
+            "rank": 3,
+            "label": "Q09-03",
+            "judgement": "U",
+            "reason": "preview unavailable"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q10",
+      "query": "shut up and take my money",
+      "intent": "phrase",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "975bad6dedfd8e7ecbee26e9ac2e0b11e17c6ecabf4e845aff26f2841291f76c"
+      ],
+      "baselineReturned": 32,
+      "candidateReturned": 32,
+      "candidateCollectorCounts": [
+        {
+          "naver.cap": 18,
+          "naver.returned": 32
+        }
+      ],
+      "baseline": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q10-01",
+            "judgement": "P",
+            "reason": "Fry holds money with target phrase"
+          },
+          {
+            "rank": 2,
+            "label": "Q10-02",
+            "judgement": "N",
+            "reason": "Fry holds object not money"
+          },
+          {
+            "rank": 3,
+            "label": "Q10-03",
+            "judgement": "P",
+            "reason": "Fry holds money with target phrase"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "hit",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q10-01",
+            "judgement": "P",
+            "reason": "Fry holds money with target phrase"
+          },
+          {
+            "rank": 2,
+            "label": "Q10-02",
+            "judgement": "N",
+            "reason": "Fry holds object not money"
+          },
+          {
+            "rank": 3,
+            "label": "Q10-03",
+            "judgement": "P",
+            "reason": "Fry holds money with target phrase"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q11",
+      "query": "갑분싸 짤",
+      "intent": "phrase",
+      "providerStatus": "ok",
+      "providerInputSha256": [
+        "236aec4c87a3fe8893feae8fc4951b137c4c60d11d4af77ab4339ce900d401e7"
+      ],
+      "baselineReturned": 2,
+      "candidateReturned": 2,
+      "candidateCollectorCounts": [
+        {
+          "naver.concept-miss": 46,
+          "naver.invalid-url": 2,
+          "naver.returned": 2
+        }
+      ],
+      "baseline": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q11-01",
+            "judgement": "N",
+            "reason": "follow-request text not awkward-silence reaction"
+          },
+          {
+            "rank": 2,
+            "label": "Q11-02",
+            "judgement": "N",
+            "reason": "smiling reaction lacks abrupt-awkward context"
+          }
+        ]
+      },
+      "candidate": {
+        "hitAt3": "miss",
+        "top3": [
+          {
+            "rank": 1,
+            "label": "Q11-01",
+            "judgement": "N",
+            "reason": "follow-request text not awkward-silence reaction"
+          },
+          {
+            "rank": 2,
+            "label": "Q11-02",
+            "judgement": "N",
+            "reason": "smiling reaction lacks abrupt-awkward context"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q12",
+      "query": "John Cena",
+      "intent": "subject",
+      "providerStatus": "unavailable-missing",
+      "providerInputSha256": [],
+      "baselineReturned": 0,
+      "candidateReturned": 0,
+      "candidateCollectorCounts": [
+        {}
+      ],
+      "baseline": {
+        "hitAt3": "unavailable",
+        "top3": []
+      },
+      "candidate": {
+        "hitAt3": "unavailable",
+        "top3": []
+      }
+    }
+  ]
+}

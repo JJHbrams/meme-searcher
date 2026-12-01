@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'collector_trace.dart';
+import 'meme_source_policy.dart';
 import 'models.dart';
 import 'query_plan.dart';
 
@@ -70,7 +72,7 @@ class SerpApiMcpCollector {
       'arguments': <String, dynamic>{'params': params, 'mode': 'complete'},
       '_meta': <String, dynamic>{'protocolVersion': protocol},
     });
-    return _assetsFromMcp(result);
+    return _assetsFromMcp(result, plan);
   }
 
   Future<Map<String, dynamic>> _rpc(
@@ -147,7 +149,7 @@ class SerpApiMcpCollector {
     return Map<String, dynamic>.from(decoded);
   }
 
-  List<MemeAsset> _assetsFromMcp(Map<String, dynamic> result) {
+  List<MemeAsset> _assetsFromMcp(Map<String, dynamic> result, QueryPlan plan) {
     if (result['isError'] == true) _throwSearchError(result['content']);
     dynamic payload = _structuredPayload(result['structuredContent']);
     payload ??= _contentPayload(result['content']);
@@ -158,15 +160,69 @@ class SerpApiMcpCollector {
     final images = payload['images_results'] ?? payload['imagesResults'];
     if (images is! List) return const [];
     final seen = <String>{};
+    final hiddenOriginals = <String>{};
     final assets = <MemeAsset>[];
-    for (final item in images) {
-      if (item is! Map || assets.length >= _maxProviderResults) continue;
+    var providerRank = 0;
+    final pass = plan.relaxedDialogue ? 2 : 1;
+    for (var index = 0; index < images.length; index++) {
+      final item = images[index];
+      final rawRank = index + 1;
+      if (item is! Map) {
+        _trace('invalid-row', rawRank, pass);
+        continue;
+      }
       final asset = _fromGoogle(
         Map<String, dynamic>.from(item),
-        assets.length + 1,
+        providerRank + 1,
       );
-      if (asset == null || !seen.add(asset.originalUrl!)) continue;
+      if (asset == null) {
+        _trace(
+          'invalid-url',
+          rawRank,
+          pass,
+          title: cleanText(_string(item['title'])),
+          sourceUrl: _string(item['link']),
+        );
+        continue;
+      }
+      if (hasHiddenMemeSource(asset)) {
+        // Preserve a hidden duplicate even if it arrives after its public
+        // twin: ranking needs its evidence to veto the canonical URL.
+        final firstCanonical = seen.add(asset.originalUrl!);
+        if (hiddenOriginals.add(asset.originalUrl!)) assets.add(asset);
+        if (firstCanonical) providerRank++;
+        _traceAsset(asset, rawRank, pass, 'hidden-source');
+        continue;
+      }
+      if (!seen.add(asset.originalUrl!)) {
+        traceCollectedCandidate(
+          asset,
+          engine: 'google',
+          rawRank: rawRank,
+          pass: pass,
+          outcome: 'duplicate',
+        );
+        continue;
+      }
+      if (assets.length >= _maxProviderResults) {
+        traceCollectedCandidate(
+          asset,
+          engine: 'google',
+          rawRank: rawRank,
+          pass: pass,
+          outcome: 'cap',
+        );
+        continue;
+      }
       assets.add(asset);
+      providerRank++;
+      traceCollectedCandidate(
+        asset,
+        engine: 'google',
+        rawRank: rawRank,
+        pass: pass,
+        outcome: 'returned',
+      );
     }
     return assets;
   }
@@ -238,6 +294,32 @@ class SerpApiMcpCollector {
       animated: format == 'GIF',
     );
   }
+
+  void _trace(
+    String outcome,
+    int rawRank,
+    int pass, {
+    String? title,
+    String? sourceUrl,
+  }) => CollectorTrace.emit(
+    CollectorTraceEvent(
+      engine: 'google',
+      rawRank: rawRank,
+      pass: pass,
+      outcome: outcome,
+      title: collectorTraceText(title),
+      sourceHost: collectorTraceSourceHost(sourceUrl),
+    ),
+  );
+
+  void _traceAsset(MemeAsset asset, int rawRank, int pass, String outcome) =>
+      traceCollectedCandidate(
+        asset,
+        engine: 'google',
+        rawRank: rawRank,
+        pass: pass,
+        outcome: outcome,
+      );
 }
 
 /// Collects image metadata embedded in Naver image search documents.
@@ -257,22 +339,46 @@ class NaverImageCollector {
     if (response.statusCode != 200) {
       throw StateError('Naver image search failed');
     }
+    if (_isRestrictedDocument(response.body)) {
+      // An HTTP 200 challenge is not a valid zero-result response. Do not
+      // retry it here: doing so would amplify a provider-side restriction.
+      CollectorTrace.emit(
+        CollectorTraceEvent(
+          engine: 'naver',
+          rawRank: 0,
+          pass: plan.relaxedDialogue ? 2 : 1,
+          outcome: 'challenge',
+        ),
+      );
+      throw StateError('Naver image search failed');
+    }
     return _assetsFromHtml(response.body, plan);
   }
 
   List<MemeAsset> _assetsFromHtml(String html, QueryPlan plan) {
     final seen = <String>{};
+    final hiddenOriginals = <String>{};
     final assets = <MemeAsset>[];
+    final hiddenEvidence = <MemeAsset>[];
     final dialogueFallback = <MemeAsset>[];
     final originalScenes = <MemeAsset>[];
+    final rawRanks = <MemeAsset, int>{};
+    var rawRank = 0;
     var providerRank = 0;
+    final pass = plan.relaxedDialogue ? 2 : 1;
     for (final item in _objectsWithOriginalUrl(html)) {
-      if (assets.length >= _maxProviderResults &&
-          plan.memeIntent?.prefersOriginalScenes != true) {
-        break;
-      }
+      rawRank++;
       final original = safePublicUrl(_string(item['originalUrl']));
-      if (original == null || !seen.add(original)) continue;
+      if (original == null) {
+        _trace(
+          'invalid-url',
+          rawRank,
+          pass,
+          title: cleanText(_string(item['title'])),
+          sourceUrl: _string(item['link']),
+        );
+        continue;
+      }
       final source = safePublicUrl(_string(item['link']));
       final preview =
           safePublicUrl(_string(item['viewerThumb'])) ??
@@ -285,7 +391,6 @@ class NaverImageCollector {
       final hint =
           knownImageFormat(_string(item['iconInfo'])) ??
           imageFormatFromUrl(original);
-      final rank = ++providerRank;
       final asset = MemeAsset(
         id: 'web-naver-${original.hashCode}',
         title: title,
@@ -295,40 +400,126 @@ class NaverImageCollector {
         sourceUrl: source,
         formatHint: hint,
         engines: const ['naver'],
-        providerRanks: {'naver': rank},
-        originalProviderRank: rank,
+        providerRanks: {'naver': providerRank + 1},
+        originalProviderRank: providerRank + 1,
         animated: hint == 'GIF',
       );
-      switch (_matchConcept(asset, plan)) {
+      if (hasHiddenMemeSource(asset)) {
+        // It must reach ranking even when it does not match the requested
+        // concept or arrives after the public version of its original URL.
+        final firstCanonical = seen.add(original);
+        if (hiddenOriginals.add(original)) {
+          hiddenEvidence.add(asset);
+          rawRanks[asset] = rawRank;
+        }
+        if (firstCanonical) providerRank++;
+        _traceAsset(asset, rawRank, pass, 'hidden-source');
+        continue;
+      }
+      if (!seen.add(original)) {
+        _traceAsset(asset, rawRank, pass, 'duplicate');
+        continue;
+      }
+      providerRank++;
+      rawRanks[asset] = rawRank;
+      if (assets.length >= _maxProviderResults &&
+          plan.memeIntent?.prefersOriginalScenes != true) {
+        _traceAsset(asset, rawRank, pass, 'cap');
+        continue;
+      }
+      final decision = _matchConcept(asset, plan);
+      switch (decision.match) {
         case _ConceptMatch.exact:
           if (assets.length < _maxProviderResults) {
             assets.add(asset);
-          } else if (originalScenes.length < 8 &&
-              plan.memeIntent?.hasOriginalSceneEvidence(asset) == true) {
-            originalScenes.add(asset);
+          } else {
+            final hasOriginalEvidence =
+                plan.memeIntent?.hasOriginalSceneEvidence(asset) == true;
+            if (hasOriginalEvidence && originalScenes.length < 8) {
+              originalScenes.add(asset);
+            } else {
+              _traceAsset(
+                asset,
+                rawRank,
+                pass,
+                hasOriginalEvidence ? 'fallback-cap' : 'cap',
+              );
+            }
           }
         case _ConceptMatch.dialogue:
-          if (dialogueFallback.length < 8) dialogueFallback.add(asset);
-          if (originalScenes.length < 8 &&
-              plan.memeIntent?.hasOriginalSceneEvidence(asset) == true) {
-            originalScenes.add(asset);
+          final hasFallbackSlot = dialogueFallback.length < 8;
+          final hasOriginalEvidence =
+              plan.memeIntent?.hasOriginalSceneEvidence(asset) == true;
+          final hasOriginalSlot =
+              hasOriginalEvidence && originalScenes.length < 8;
+          if (hasFallbackSlot) dialogueFallback.add(asset);
+          if (hasOriginalSlot) originalScenes.add(asset);
+          if (!hasFallbackSlot && !hasOriginalSlot) {
+            _traceAsset(asset, rawRank, pass, 'fallback-cap');
           }
         case _ConceptMatch.none:
+          _traceAsset(asset, rawRank, pass, decision.reason);
           break;
       }
     }
-    if (assets.isEmpty) {
-      final selected = originalScenes.map((scene) => scene.id).toSet();
-      return [
-        ...originalScenes,
-        ...dialogueFallback.where((asset) => !selected.contains(asset.id)),
-      ].take(8).toList();
+    final visible = assets.isEmpty
+        ? () {
+            final selected = originalScenes.map((scene) => scene.id).toSet();
+            return [
+              ...originalScenes,
+              ...dialogueFallback.where(
+                (asset) => !selected.contains(asset.id),
+              ),
+            ].take(8).toList();
+          }()
+        : [
+            ...assets.take(_maxProviderResults - originalScenes.length),
+            ...originalScenes,
+          ];
+    final visibleIds = visible.map((asset) => asset.id).toSet();
+    for (final asset in assets.where(
+      (asset) => !visibleIds.contains(asset.id),
+    )) {
+      _traceAsset(asset, rawRanks[asset] ?? 0, pass, 'cap');
     }
-    return [
-      ...assets.take(_maxProviderResults - originalScenes.length),
+    for (final asset in [
+      ...dialogueFallback,
       ...originalScenes,
-    ];
+    ].where((asset) => !visibleIds.contains(asset.id))) {
+      _traceAsset(asset, rawRanks[asset] ?? 0, pass, 'fallback-cap');
+    }
+    final returned = [...visible, ...hiddenEvidence];
+    for (final asset in returned) {
+      _traceAsset(asset, rawRanks[asset] ?? 0, pass, 'returned');
+    }
+    return returned;
   }
+
+  void _trace(
+    String outcome,
+    int rawRank,
+    int pass, {
+    String? title,
+    String? sourceUrl,
+  }) => CollectorTrace.emit(
+    CollectorTraceEvent(
+      engine: 'naver',
+      rawRank: rawRank,
+      pass: pass,
+      outcome: outcome,
+      title: collectorTraceText(title),
+      sourceHost: collectorTraceSourceHost(sourceUrl),
+    ),
+  );
+
+  void _traceAsset(MemeAsset asset, int rawRank, int pass, String outcome) =>
+      traceCollectedCandidate(
+        asset,
+        engine: 'naver',
+        rawRank: rawRank,
+        pass: pass,
+        outcome: outcome,
+      );
 
   Iterable<Map<String, dynamic>> _objectsWithOriginalUrl(String value) sync* {
     final key = RegExp(r'"originalUrl"\s*:');
@@ -376,17 +567,23 @@ class NaverImageCollector {
 
 enum _ConceptMatch { exact, dialogue, none }
 
-_ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
+class _ConceptDecision {
+  const _ConceptDecision(this.match, this.reason);
+  final _ConceptMatch match;
+  final String reason;
+}
+
+_ConceptDecision _matchConcept(MemeAsset asset, QueryPlan plan) {
   final intent = plan.memeIntent;
   if (plan.relaxedDialogue) {
     if (plan.literalNaverRetry &&
         intent?.matchesExactDialogue(asset) != true &&
         intent?.acceptsDialogueFallback(asset) != true) {
-      return _ConceptMatch.none;
+      return const _ConceptDecision(_ConceptMatch.none, 'concept-miss');
     }
     return plan.matchesRelaxedWebResult(asset)
-        ? _ConceptMatch.exact
-        : _ConceptMatch.none;
+        ? const _ConceptDecision(_ConceptMatch.exact, 'exact')
+        : const _ConceptDecision(_ConceptMatch.none, 'concept-miss');
   }
   final text = compactMemeText(
     '${asset.title} ${asset.sourceUrl ?? ''} ${asset.originalUrl ?? ''}',
@@ -403,28 +600,45 @@ _ConceptMatch _matchConcept(MemeAsset asset, QueryPlan plan) {
   final tags = plan.tagTerms
       .map(compactMemeText)
       .where((term) => term.isNotEmpty);
-  if (tags.isNotEmpty && !tags.any(text.contains)) return _ConceptMatch.none;
+  if (tags.isNotEmpty && !tags.every(text.contains)) {
+    return const _ConceptDecision(_ConceptMatch.none, 'tag-miss');
+  }
   if (required.isNotEmpty && !required.every(text.contains)) {
-    return _ConceptMatch.none;
+    return const _ConceptDecision(_ConceptMatch.none, 'required-context-miss');
   }
   if (plan.learnedSceneTerms.isNotEmpty) {
     return plan.matchesLearnedScene(text)
-        ? _ConceptMatch.exact
-        : _ConceptMatch.none;
+        ? const _ConceptDecision(_ConceptMatch.exact, 'exact')
+        : const _ConceptDecision(_ConceptMatch.none, 'concept-miss');
   }
   if (intent?.acceptsNaver(asset) == true ||
       intent?.matchesExactDialogue(asset) == true) {
-    return _ConceptMatch.exact;
+    return const _ConceptDecision(_ConceptMatch.exact, 'exact');
   }
   if (core.isEmpty) {
     return context.isEmpty || context.any(text.contains)
-        ? _ConceptMatch.exact
-        : _ConceptMatch.none;
+        ? const _ConceptDecision(_ConceptMatch.exact, 'exact')
+        : const _ConceptDecision(_ConceptMatch.none, 'required-context-miss');
   }
-  if (core.any(text.contains)) return _ConceptMatch.exact;
+  if (core.any(text.contains)) {
+    return const _ConceptDecision(_ConceptMatch.exact, 'exact');
+  }
   return intent?.acceptsDialogueFallback(asset) == true
-      ? _ConceptMatch.dialogue
-      : _ConceptMatch.none;
+      ? const _ConceptDecision(_ConceptMatch.dialogue, 'dialogue-fallback')
+      : const _ConceptDecision(_ConceptMatch.none, 'concept-miss');
+}
+
+bool _isRestrictedDocument(String html) {
+  final text = html.toLowerCase();
+  // Naver's restricted page has a user-facing Korean block message. Do not
+  // treat a generic `captcha` string as a challenge: healthy result documents
+  // can legitimately contain third-party scripts mentioning one.
+  if (const ['보안문자', '비정상적인 접근', '자동화된 접근'].any(text.contains)) {
+    return true;
+  }
+  return text.contains('search.naver.com') &&
+      text.contains('captcha') &&
+      (text.contains('차단') || text.contains('제한'));
 }
 
 String? safePublicUrl(String? value) {

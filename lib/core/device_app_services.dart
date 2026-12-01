@@ -16,6 +16,8 @@ import 'query_plan.dart';
 import 'ranking_service.dart';
 import 'media_inspector.dart';
 import 'safe_media_downloader.dart';
+import 'search_trace.dart';
+import 'collector_trace.dart';
 import 'serpapi_account.dart';
 import 'web_collectors.dart';
 import 'visual_matcher.dart';
@@ -50,6 +52,7 @@ class DeviceAppServices implements AppServices {
   final Future<SerpApiQuota> Function(String) _fetchQuota;
   LocalLibraryStore? _store;
   late final MemeFeedbackStore _feedback;
+  SearchTraceStore? _traceStore;
   final Future<List<MemeAsset>> Function(QueryPlan, String)? _googleSearch;
   final Future<List<MemeAsset>> Function(QueryPlan)? _naverSearch;
   final RankingService _ranking = const RankingService();
@@ -93,11 +96,19 @@ class DeviceAppServices implements AppServices {
         .where((seed) => _store!.shouldSeed(seed.id));
     await _store!.upsertAll(seeds);
     _feedback = await MemeFeedbackStore.open(_store!.drawerDirectory);
+    _traceStore = await SearchTraceStore.open(_store!.drawerDirectory);
     _initialized = true;
   }
 
   @override
   Future<SearchResponse> search(SearchRequest request) => _search(request);
+
+  /// Most recent local diagnostic traces, newest first. Shared by the app
+  /// and MCP since both call [search] through the same code path.
+  Future<List<SearchTraceRecord>> recentSearchTraces({int limit = 5}) async {
+    await initialize();
+    return _traceStore!.recent(limit: limit);
+  }
 
   Future<Directory> mcpDrawerDirectory() async {
     await initialize();
@@ -150,6 +161,8 @@ class DeviceAppServices implements AppServices {
     );
     final attempts = <SearchAttempt>[];
     final groups = <List<MemeAsset>>[];
+    final traceEvents = request.trace ? <CandidateTraceEvent>[] : null;
+    final providerTrace = request.trace ? <Map<String, dynamic>>[] : null;
     var localCandidates = const <MemeAsset>[];
     if (request.scope != SearchScope.web) {
       final local = await library(
@@ -165,9 +178,22 @@ class DeviceAppServices implements AppServices {
           ...await cachedLibrary(filter: request.filter),
         if (mcpLibrary) ..._cachedWebFavorites(request.filter),
       ];
-      groups.add(
-        localCandidates.where((asset) => _matchesLocal(asset, plan)).toList(),
-      );
+      final matches = <MemeAsset>[];
+      for (final asset in localCandidates) {
+        if (_matchesLocal(asset, plan)) {
+          matches.add(asset);
+        } else {
+          traceEvents?.add(
+            CandidateTraceEvent(
+              candidateKey: RankingService.candidateKey(asset),
+              engine: 'library',
+              stage: CandidateTraceStage.localMismatch,
+              reason: 'subject-or-tags',
+            ),
+          );
+        }
+      }
+      groups.add(matches);
       attempts.add(
         SearchAttempt(
           engine: 'library',
@@ -178,12 +204,17 @@ class DeviceAppServices implements AppServices {
       );
     }
     if (request.scope != SearchScope.library) {
-      final remote = await _webCandidates(plan);
+      final remote = await _webCandidates(plan, trace: providerTrace);
       groups.addAll(remote.groups);
       attempts.addAll(remote.attempts);
     }
 
-    var ranked = await _rankSearch(groups, request, plan);
+    var ranked = await _rankSearch(
+      groups,
+      request,
+      plan,
+      traceSink: traceEvents,
+    );
     var recovered = false;
     final retry = ranked.isEmpty && !mcpLibrary
         ? planner.retryDialogue(
@@ -219,24 +250,60 @@ class DeviceAppServices implements AppServices {
         final engines = {
           for (final attempt in attempts)
             if (attempt.status == 'ok' &&
-                ((attempt.engine == 'google' &&
-                        retry.providerQuery != plan.providerQuery) ||
-                    (attempt.engine == 'naver' &&
-                        retry.naverQuery != plan.naverQuery)))
+                attempt.engine == 'naver' &&
+                retry.naverQuery != plan.naverQuery)
               attempt.engine,
         };
         if (engines.isNotEmpty) {
-          final remote = await _webCandidates(retry, engines: engines);
+          final remote = await _webCandidates(
+            retry,
+            engines: engines,
+            trace: providerTrace,
+          );
           retryGroups.addAll(remote.groups);
           attempts.addAll(remote.attempts);
         }
       }
-      ranked = await _rankSearch(retryGroups, request, retry);
+      ranked = await _rankSearch(
+        retryGroups,
+        request,
+        retry,
+        traceSink: traceEvents,
+      );
       recovered = ranked.isNotEmpty;
     }
 
     ranked = ranked.map(_store!.applyStoredState).toList(growable: false);
     ranked = _feedback.rerank(feedbackQuery, ranked);
+    if (traceEvents != null) {
+      final counts = <String, int>{};
+      for (final event in traceEvents) {
+        counts.update(event.stage.name, (n) => n + 1, ifAbsent: () => 1);
+      }
+      try {
+        await _traceStore!.record(
+          SearchTraceRecord(
+            recordedAt: DateTime.now(),
+            query: sanitizeTraceText(request.fullQuery),
+            categories: (plan.memeIntent?.likelyCategories ?? const [])
+                .map((category) => category.name)
+                .toList(),
+            attempts: attempts.map(TraceAttempt.fromSearchAttempt).toList(),
+            providers: providerTrace!,
+            eventCounts: counts,
+            events: traceEvents.take(400).map((e) => e.forStorage()).toList(),
+            rankedCandidates: ranked
+                .take(200)
+                .map(
+                  (a) => traceKeyFromCanonical(RankingService.candidateKey(a)),
+                )
+                .toList(),
+          ),
+        );
+      } on FileSystemException {
+        /* A diagnostic write must never break search. */
+      }
+    }
     final remote = attempts.where((attempt) => attempt.engine != 'library');
     final error =
         ranked.isEmpty || !remote.any((attempt) => attempt.status == 'ok')
@@ -292,9 +359,21 @@ class DeviceAppServices implements AppServices {
   Future<List<MemeAsset>> _rankSearch(
     List<List<MemeAsset>> groups,
     SearchRequest request,
-    QueryPlan plan,
-  ) async {
-    var ranked = _ranking.mergeAndRank(groups, plan);
+    QueryPlan plan, {
+    List<CandidateTraceEvent>? traceSink,
+  }) async {
+    List<MemeAsset> ranked;
+    if (traceSink == null) {
+      ranked = _ranking.mergeAndRank(groups, plan);
+    } else {
+      final traced = _ranking.mergeAndRankTraced(groups, plan);
+      traceSink.addAll(
+        plan.relaxedDialogue
+            ? traced.events.map((e) => e.onRetry())
+            : traced.events,
+      );
+      ranked = traced.assets;
+    }
     // Only web candidates carry the user's exact words into a future cache
     // record. A local cache search must not rewrite its original provenance.
     ranked = ranked
@@ -309,10 +388,25 @@ class DeviceAppServices implements AppServices {
       ranked = await _probeVisual(ranked, plan);
     }
     if (request.filter != MediaFilter.all) {
+      final beforeFilter = ranked.map(RankingService.candidateKey).toSet();
       ranked = _filterMedia(
         await _resolveSearchFormats(ranked),
         request.filter,
       );
+      if (traceSink != null) {
+        final afterFilter = ranked.map(RankingService.candidateKey).toSet();
+        for (final key in beforeFilter.difference(afterFilter)) {
+          traceSink.add(
+            CandidateTraceEvent(
+              candidateKey: key,
+              engine: '',
+              stage: CandidateTraceStage.filteredOut,
+              reason: 'media-filter',
+              pass: plan.relaxedDialogue ? 2 : 1,
+            ),
+          );
+        }
+      }
     }
     return ranked;
   }
@@ -341,6 +435,7 @@ class DeviceAppServices implements AppServices {
   Future<_CachedSearch> _webCandidates(
     QueryPlan plan, {
     Set<String>? engines,
+    List<Map<String, dynamic>>? trace,
   }) async {
     final google = engines == null || engines.contains('google');
     final naver = engines == null || engines.contains('naver');
@@ -351,7 +446,58 @@ class DeviceAppServices implements AppServices {
     final cutoff = DateTime.now().subtract(const Duration(seconds: 60));
     _cache.removeWhere((_, value) => value.at.isBefore(cutoff));
     final cached = _cache[cacheKey];
-    if (cached != null) return cached;
+    if (cached != null) {
+      trace?.add({
+        'pass': plan.relaxedDialogue ? 'retry' : 'initial',
+        'cacheHit': true,
+        ...cached.trace,
+      });
+      return cached;
+    }
+    final stats = <String, int>{};
+    final samples = <String, List<Map<String, dynamic>>>{};
+    Future<_CachedSearch> run() => _fetchWeb(plan, google, naver);
+    // Keep the bounded collection snapshot with its short-lived cache entry.
+    // A later traced cache hit can be explained without another paid search.
+    final fresh = await CollectorTrace.capture(
+      run,
+      onEvent: (event) {
+        final key = '${event.engine}.${event.outcome}';
+        stats.update(key, (n) => n + 1, ifAbsent: () => 1);
+        final bucket = samples.putIfAbsent(event.engine, () => []);
+        if (bucket.length < 160)
+          bucket.add({
+            'id': event.candidateId,
+            'rawRank': event.rawRank,
+            'outcome': event.outcome,
+            if (event.title != null) 'title': event.title,
+            if (event.sourceHost != null) 'sourceHost': event.sourceHost,
+          });
+      },
+    );
+    final summary = <String, dynamic>{
+      'observed': true,
+      'counts': stats,
+      'samples': samples,
+    };
+    trace?.add({
+      'pass': plan.relaxedDialogue ? 'retry' : 'initial',
+      'cacheHit': false,
+      ...summary,
+    });
+    return _cache[cacheKey] = _CachedSearch(
+      fresh.at,
+      fresh.groups,
+      fresh.attempts,
+      summary,
+    );
+  }
+
+  Future<_CachedSearch> _fetchWeb(
+    QueryPlan plan,
+    bool google,
+    bool naver,
+  ) async {
     final groups = <List<MemeAsset>>[];
     final attempts = <SearchAttempt>[];
     final key = google ? await readSerpApiKey() : null;
@@ -389,7 +535,7 @@ class DeviceAppServices implements AppServices {
       );
     }
     await Future.wait(tasks);
-    return _cache[cacheKey] = _CachedSearch(DateTime.now(), groups, attempts);
+    return _CachedSearch(DateTime.now(), groups, attempts);
   }
 
   Future<List<MemeAsset>> _probeVisual(
@@ -466,15 +612,23 @@ class DeviceAppServices implements AppServices {
     final query = engine == 'naver' ? plan.naverQuery : plan.providerQuery;
     try {
       final candidates = await action();
-      final results = plan.relaxedDialogue
-          ? candidates
-                .where(
-                  (asset) =>
-                      plan.matchesRelaxedWebResult(asset) ||
-                      hasHiddenMemeSource(asset),
-                )
-                .toList()
-          : candidates;
+      final results = <MemeAsset>[];
+      for (final asset in candidates) {
+        if (hasHiddenMemeSource(asset) ||
+            ((engine == 'naver' || plan.matchesRequiredWebTerms(asset)) &&
+                (!plan.relaxedDialogue ||
+                    plan.matchesRelaxedWebResult(asset)))) {
+          results.add(asset);
+        } else {
+          traceCollectedCandidate(
+            asset,
+            engine: engine,
+            rawRank: asset.originalProviderRank,
+            pass: plan.relaxedDialogue ? 2 : 1,
+            outcome: 'required-or-retry-mismatch',
+          );
+        }
+      }
       groups.add([
         for (final item in results)
           item.copyWith(
@@ -884,10 +1038,16 @@ class DeviceAppServices implements AppServices {
 }
 
 class _CachedSearch {
-  const _CachedSearch(this.at, this.groups, this.attempts);
+  const _CachedSearch(
+    this.at,
+    this.groups,
+    this.attempts, [
+    this.trace = const {},
+  ]);
   final DateTime at;
   final List<List<MemeAsset>> groups;
   final List<SearchAttempt> attempts;
+  final Map<String, dynamic> trace;
 }
 
 class _ProbedAsset {

@@ -3,6 +3,7 @@ import 'package:meme_searcher/core/catalog.dart';
 import 'package:meme_searcher/core/models.dart';
 import 'package:meme_searcher/core/query_plan.dart';
 import 'package:meme_searcher/core/ranking_service.dart';
+import 'package:meme_searcher/core/search_trace.dart';
 
 void main() {
   const ranking = RankingService();
@@ -80,5 +81,64 @@ void main() {
       [original],
     ], plan);
     expect(result.map((item) => item.id), unorderedEquals(['online', 'saved']));
+  });
+
+  test('traced merge matches mergeAndRank and records every candidate', () {
+    const hidden = MemeAsset(
+      id: 'hidden',
+      title: '숨김',
+      origin: 'web',
+      originalUrl: 'https://ilbe.com/x',
+    );
+    const shop = MemeAsset(
+      id: 'shop',
+      title: '상품',
+      origin: 'web',
+      originalUrl: 'https://shopping.naver.com/a',
+    );
+    const meme = MemeAsset(
+      id: 'meme',
+      title: '헬다이버즈',
+      origin: 'web',
+      originalUrl: 'https://example.test/a',
+    );
+    final duplicate = meme.copyWith(id: 'meme-dup', engines: ['other']);
+    final groups = [
+      [hidden, shop, meme],
+      [duplicate],
+    ];
+    final plain = ranking.mergeAndRank(groups, plan);
+    final traced = ranking.mergeAndRankTraced(groups, plan);
+    expect(traced.assets.map((a) => a.id), plain.map((a) => a.id));
+    expect(traced.assets.map((a) => a.id), isNot(contains('hidden')));
+
+    expect(
+      traced.events
+          .where((e) => e.stage == CandidateTraceStage.hiddenSource)
+          .map((e) => e.candidateKey),
+      contains(RankingService.candidateKey(hidden)),
+    );
+    expect(
+      traced.events
+          .where((e) => e.stage == CandidateTraceStage.dedupedAway)
+          .map((e) => e.candidateKey),
+      contains(RankingService.candidateKey(meme)),
+    );
+    final ranked = traced.events.where(
+      (e) => e.stage == CandidateTraceStage.ranked,
+    );
+    expect(ranked, isNotEmpty);
+    for (final event in ranked) {
+      expect(
+        RankingService.candidateKey(traced.assets[event.position!]),
+        event.candidateKey,
+      );
+    }
+    expect(
+      traced.events
+          .where((e) => e.stage == CandidateTraceStage.collected)
+          .map((e) => e.candidateKey),
+      contains(RankingService.candidateKey(shop)),
+    );
   });
 }

@@ -1,5 +1,17 @@
 import 'meme_search_profiles.dart';
 import 'models.dart';
+import 'retrieval_version.dart';
+
+/// The five search-expectation categories from the retrieval policy report:
+/// original scene, representative template, parody/challenge, catchphrase or
+/// reaction, and person/work/issue. Evidence-derived, never stored data.
+enum MemeIntentCategory {
+  originalScene,
+  representativeTemplate,
+  parodyChallenge,
+  catchphraseReaction,
+  personWorkIssue,
+}
 
 final _separators = RegExp(r"""[\s\-_/.,~…!?():;'"#&+@\[\]{}|%–—’·]+""");
 final _memeSuffix = RegExp(r'(?: (?:meme|memes|gif|reaction|짤|밈|움짤|짤방))+$');
@@ -18,10 +30,11 @@ final _profilesByAlias = {
 };
 
 class MemeSearchIntent {
-  MemeSearchIntent._(this.profile, this.trend, this.subject);
+  MemeSearchIntent._(this.profile, this.trend, this.subject, this.requested);
 
   factory MemeSearchIntent.resolve(String input, DateTime date) {
-    final subject = _tokens(input).replaceFirst(_memeSuffix, '');
+    final requested = VersionRequest.parse(input);
+    final subject = _tokens(requested.subject).replaceFirst(_memeSuffix, '');
     final key = subject.replaceAll(' ', '');
     final profile =
         _profilesByAlias[key] ??
@@ -36,12 +49,14 @@ class MemeSearchIntent {
           ? trend
           : null,
       subject,
+      requested,
     );
   }
 
   final MemeSearchProfile? profile;
   final MemeSearchTrend? trend;
   final String subject;
+  final VersionRequest requested;
 
   String? get googleQuery => trend?.query ?? profile?.query;
   String? get naverQuery => profile?.koreanQuery ?? profile?.query;
@@ -81,9 +96,59 @@ class MemeSearchIntent {
   bool matchesExactDialogue(MemeAsset asset) =>
       isUnregisteredKoreanDialogue && _contains(_evidence(asset), subject);
 
-  bool get prefersOriginalScenes =>
-      isUnregisteredKoreanDialogue &&
-      !_derivativeDialogueTitle.hasMatch(subject);
+  bool get prefersOriginalScenes => requested.versions.isEmpty
+      ? isUnregisteredKoreanDialogue &&
+            !_derivativeDialogueTitle.hasMatch(subject)
+      : requested.versions.length == 1 &&
+            requested.versions.contains(RetrievalVersion.scene);
+
+  /// The intent categories this query most likely falls under, most likely
+  /// first. A second entry is kept only when the input is genuinely
+  /// ambiguous between two of the five expectation types, so ranking and
+  /// diagnostics can retain that evidence instead of forcing one guess.
+  List<MemeIntentCategory> get likelyCategories {
+    if (requested.versions.isNotEmpty) {
+      return requested.versions
+          .map(
+            (value) => switch (value) {
+              RetrievalVersion.scene => MemeIntentCategory.originalScene,
+              RetrievalVersion.template =>
+                MemeIntentCategory.representativeTemplate,
+              RetrievalVersion.remix => MemeIntentCategory.parodyChallenge,
+              RetrievalVersion.reaction =>
+                MemeIntentCategory.catchphraseReaction,
+            },
+          )
+          .toList();
+    }
+    if (isUnregisteredKoreanDialogue) {
+      return prefersOriginalScenes
+          ? const [MemeIntentCategory.originalScene]
+          : const [
+              MemeIntentCategory.parodyChallenge,
+              MemeIntentCategory.catchphraseReaction,
+            ];
+    }
+    if (trend != null) {
+      return const [
+        MemeIntentCategory.personWorkIssue,
+        MemeIntentCategory.parodyChallenge,
+      ];
+    }
+    if (profile != null) {
+      return const [
+        MemeIntentCategory.representativeTemplate,
+        MemeIntentCategory.originalScene,
+      ];
+    }
+    if (subject.isNotEmpty && looksLikeUnregisteredName(subject)) {
+      return const [MemeIntentCategory.personWorkIssue];
+    }
+    return const [
+      MemeIntentCategory.catchphraseReaction,
+      MemeIntentCategory.representativeTemplate,
+    ];
+  }
 
   bool hasOriginalSceneEvidence(MemeAsset asset) =>
       prefersOriginalScenes && (_dialogueSceneScore(asset) ?? 0) >= 75;
@@ -124,9 +189,15 @@ class MemeSearchIntent {
         : _matchesProfile(text);
     if (!related) return shortVideo ? -105 : -58;
 
+    final memeSource = _isMemeSource(asset.sourceUrl);
+    final versionScore = requested.evidence(
+      asset.title,
+      memeHost: memeSource,
+      moving: asset.isGif,
+    );
     if (prefersOriginalScenes) {
       final originScore = _dialogueSceneScore(asset);
-      if (originScore != null) return originScore;
+      if (originScore != null) return originScore + versionScore;
     }
 
     final generalCue =
@@ -134,18 +205,19 @@ class MemeSearchIntent {
         _koreanMemeTitleCue.hasMatch(_tokens(asset.title));
     final scene = profile?.cues.any((cue) => _contains(text, cue)) ?? false;
     final current = trend?.cues.any((cue) => _contains(text, cue)) ?? false;
-    final memeSource = _isMemeSource(asset.sourceUrl);
     final coverage =
         _hostMatches(asset.sourceUrl, _newsHosts) ||
         (!memeSource && _reportingCues.any((cue) => _contains(text, cue)));
-    if (coverage) return scene || generalCue ? 14 : -30;
-    if (current && (generalCue || memeSource || scene)) return 105;
-    if (scene) return 75;
-    if (generalCue) return 48;
-    if (memeSource) return 35;
+    if (coverage) return (scene || generalCue ? 14 : -30) + versionScore;
+    if (current && (generalCue || memeSource || scene)) {
+      return 105 + versionScore;
+    }
+    if (scene) return 75 + versionScore;
+    if (generalCue) return 48 + versionScore;
+    if (memeSource) return 35 + versionScore;
     if (_portraitCues.any((cue) => _contains(text, cue))) return -45;
-    if (shortVideo) return -24;
-    return 5;
+    if (shortVideo) return -24 + versionScore;
+    return 5 + versionScore;
   }
 
   static int? _dialogueSceneScore(MemeAsset asset) {
