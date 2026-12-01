@@ -68,6 +68,7 @@ flutter:
     - assets/app-icon.png
     - assets/seed-assets/
     - assets/meme-signatures.json
+    - assets/search/google_images.js
     - assets/magical_conch/index.html
     - assets/magical_conch/assets/
     - assets/magical_conch/assets/audio/

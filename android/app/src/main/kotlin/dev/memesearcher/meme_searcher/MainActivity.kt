@@ -33,6 +33,7 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
+import org.json.JSONTokener
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
@@ -385,8 +386,8 @@ private class GoogleImagesSearch(
             // Keep a realistic drawing viewport for Google layout guards while
             // remaining an invisible, non-interactive background transaction.
             val metrics = resources.displayMetrics
-            val width = minOf(metrics.widthPixels, 960)
-            val height = minOf(metrics.heightPixels, 640)
+            val width = metrics.widthPixels
+            val height = metrics.heightPixels
             layoutParams = ViewGroup.LayoutParams(width, height)
             alpha = 0f
             isFocusable = false
@@ -404,15 +405,16 @@ private class GoogleImagesSearch(
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     if (request.isForMainFrame) {
                         val uri = request.url
-                        if (uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/sorry/") {
+                        if (uri.scheme == "https" && uri.host == "www.google.com" && uri.path?.startsWith("/sorry/") == true) {
                             finish("{\"status\":\"captcha\"}")
                         }
-                        true
+                        !(uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/search")
                     } else false
                 @Suppress("DEPRECATION")
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                     if (url.startsWith("https://www.google.com/sorry/")) finish("{\"status\":\"captcha\"}")
-                    return true
+                    val uri = Uri.parse(url)
+                    return !(uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/search")
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                     if (request.isForMainFrame) finish("{\"status\":\"unreadable\"}")
@@ -420,7 +422,8 @@ private class GoogleImagesSearch(
             }
         }
         webView = view
-        (activity.window.decorView as? ViewGroup)?.addView(view)
+        (activity.findViewById<ViewGroup>(android.R.id.content)).addView(view, 0)
+        handler.postDelayed({ finish("{\"status\":\"unreadable\"}") }, TIMEOUT_MS)
         view.loadUrl(url)
         handler.postDelayed(poll, INITIAL_POLL_MS)
     }
@@ -446,14 +449,12 @@ private class GoogleImagesSearch(
 
     private fun decode(raw: String): JSONObject? {
         return try {
-            val first = JSONObject(raw)
-            if (first.has("status")) first else JSONObject(first.optString("value"))
-        } catch (_: Exception) {
-            try {
-                val unquoted = raw.removePrefix("\"").removeSuffix("\"").replace("\\\"", "\"")
-                JSONObject(unquoted)
-            } catch (_: Exception) { null }
-        }
+            when (val value = JSONTokener(raw).nextValue()) {
+                is JSONObject -> value
+                is String -> JSONObject(value)
+                else -> null
+            }
+        } catch (_: org.json.JSONException) { null }
     }
 
     private companion object {

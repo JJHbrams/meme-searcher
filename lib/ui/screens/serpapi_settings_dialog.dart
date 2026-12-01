@@ -123,7 +123,7 @@ class _SerpApiSettingsDialogState extends State<SerpApiSettingsDialog> {
     canPop: !_locked && !widget.firstRun,
     child: AlertDialog(
       scrollable: true,
-      title: Text(widget.firstRun ? 'Google 이미지 검색 연결' : '외부 검색 설정'),
+      title: Text(widget.firstRun ? '보조 검색 연결 (선택)' : '외부 검색 설정'),
       content: SizedBox(
         width: 450,
         child: Column(
@@ -133,7 +133,7 @@ class _SerpApiSettingsDialogState extends State<SerpApiSettingsDialog> {
             Text(switch (widget.settings.serpApiKeySource) {
               'environment' => '환경 변수에 등록된 SerpApi 키를 사용 중이에요.',
               'app' => '이 기기에 저장된 SerpApi 키를 사용 중이에요.',
-              _ => '통합 검색에 Google 이미지를 포함하려면 SerpApi 계정을 한 번 연결해 주세요. 나중에 설정에서도 연결할 수 있어요.',
+              _ => 'Google 이미지는 키 없이 기기에서 먼저 검색해요. CAPTCHA가 뜨거나 결과를 읽지 못했을 때 보조 검색을 쓰려면 SerpApi 키를 연결하세요. 지금 건너뛰어도 검색할 수 있어요.',
             }),
             const SizedBox(height: 16),
             const Text('1. SerpApi에 가입하거나 로그인한 뒤 API 키를 복사하세요.'),

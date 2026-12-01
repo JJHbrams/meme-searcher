@@ -9,10 +9,8 @@ import 'windows_webview_environment.dart';
 
 const _terminalStatuses = <String>{'results', 'empty', 'captcha', 'unreadable'};
 
-/// Reads one already-rendered Google search document through the normal
-/// WebView2 runtime. The caller supplies only a synchronous page-reading
-/// script; the adapter never clicks, reloads, changes the browser profile, or
-/// changes the WebView environment used by Magical Conch.
+// A controller owns a single page. Simultaneous callers share the runtime
+// without having to drive the same page or its preview controls.
 Future<void> _googlePageTail = Future<void>.value();
 
 Future<Map<String, dynamic>> readWindowsGooglePage(Uri url, String script) {
@@ -35,6 +33,9 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
   }
 
   final controller = WebviewController();
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  Future<T> bounded<T>(Future<T> operation) =>
+      operation.timeout(deadline.difference(DateTime.now()));
   StreamSubscription<String>? urlSubscription;
   StreamSubscription<WebErrorStatus>? errorSubscription;
   StreamSubscription<WebviewDownloadEvent>? downloadSubscription;
@@ -44,15 +45,17 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
   var navigationFailed = false;
   var downloadStarted = false;
   try {
-    if (await WebviewController.getWebViewVersion() == null) {
+    if (await bounded(WebviewController.getWebViewVersion()) == null) {
       return const {'status': 'unreadable', 'reason': 'runtime-missing'};
     }
-    await initializeWindowsWebViewEnvironment();
-    await controller.initialize();
-    await controller.setSize(const Size(1280, 800));
-    await controller.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
-    await controller.setDevToolsEnabled(false);
-    await controller.setZoomControlEnabled(false);
+    await bounded(initializeWindowsWebViewEnvironment());
+    await bounded(controller.initialize());
+    await bounded(controller.setSize(const Size(1280, 800)));
+    await bounded(
+      controller.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny),
+    );
+    await bounded(controller.setDevToolsEnabled(false));
+    await bounded(controller.setZoomControlEnabled(false));
 
     urlSubscription = controller.url.listen((value) {
       final current = Uri.tryParse(value);
@@ -74,9 +77,10 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
 
     // Exactly one top-level navigation. The shared default environment is
     // deliberately left untouched so Conch's profile and controller survive.
-    await controller.loadUrl(url.toString());
-    final deadline = DateTime.now().add(const Duration(seconds: 12));
-    while (DateTime.now().isBefore(deadline)) {
+    await bounded(controller.loadUrl(url.toString()));
+    final pageDeadline = DateTime.now().add(const Duration(seconds: 12));
+    while (DateTime.now().isBefore(pageDeadline) &&
+        DateTime.now().isBefore(deadline)) {
       if (unsafeTopLevelUrl || navigationFailed || downloadStarted) {
         return {
           'status': 'unreadable',
@@ -92,12 +96,14 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
         continue;
       }
 
-      final current = await controller.executeScript('location.href');
+      final current = await bounded(controller.executeScript('location.href'));
       final currentUrl = current is String ? Uri.tryParse(current) : null;
       if (currentUrl == null || !_isAllowedGoogleSearch(currentUrl)) {
         return const {'status': 'unreadable', 'reason': 'current-url'};
       }
-      final pageResult = _asPageResult(await controller.executeScript(script));
+      final pageResult = _asPageResult(
+        await bounded(controller.executeScript(script)),
+      );
       final status = pageResult['status'];
       if (status == 'pending') {
         await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -112,6 +118,8 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
       'status': 'unreadable',
       'reason': navigationCompleted ? 'script-timeout' : 'navigation-timeout',
     };
+  } on TimeoutException {
+    return const {'status': 'unreadable', 'reason': 'runtime-timeout'};
   } on MissingPluginException {
     return const {'status': 'unreadable', 'reason': 'plugin-missing'};
   } on PlatformException {
@@ -123,7 +131,12 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
     await downloadSubscription?.cancel();
     await errorSubscription?.cancel();
     await urlSubscription?.cancel();
-    await controller.dispose();
+    // dispose() also waits for a pending native initialization. Cleanup keeps
+    // running if Windows has stopped answering, without blocking the fallback.
+    await controller.dispose().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {},
+    );
   }
 }
 
@@ -150,6 +163,8 @@ Map<String, dynamic> _asPageResult(Object? raw) {
 bool _isAllowedGoogleSearch(Uri url) {
   final host = url.host.toLowerCase();
   return url.scheme == 'https' &&
-      (host == 'google.com' || host.endsWith('.google.com')) &&
+      (host == 'www.google.com' || host == 'google.com') &&
+      url.userInfo.isEmpty &&
+      url.port == 443 &&
       (url.path == '/search' || url.path == '/sorry' || url.path == '/sorry/');
 }

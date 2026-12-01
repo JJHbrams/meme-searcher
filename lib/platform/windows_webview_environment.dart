@@ -12,8 +12,9 @@ Future<void> initializeWindowsWebViewEnvironment() async {
     await WebviewController.initializeEnvironment(
       additionalArguments: windowsWebViewAdditionalArguments,
     );
-  } on PlatformException {
+  } on PlatformException catch (error) {
     // The plugin deliberately rejects environment reconfiguration while a
     // controller is alive. That controller already owns the shared runtime.
+    if (error.code != 'environment_already_initialized') rethrow;
   }
 }

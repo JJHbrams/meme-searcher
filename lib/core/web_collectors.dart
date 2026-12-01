@@ -159,6 +159,11 @@ class SerpApiMcpCollector {
     if (payload is! Map) return const [];
     final images = payload['images_results'] ?? payload['imagesResults'];
     if (images is! List) return const [];
+    return parseGoogleImages(images, plan);
+  }
+
+  /// Both Google transports use the same identity, ranks and source policy.
+  static List<MemeAsset> parseGoogleImages(List images, QueryPlan plan) {
     final seen = <String>{};
     final hiddenOriginals = <String>{};
     final assets = <MemeAsset>[];
@@ -269,7 +274,7 @@ class SerpApiMcpCollector {
     return null;
   }
 
-  MemeAsset? _fromGoogle(Map<String, dynamic> item, int rank) {
+  static MemeAsset? _fromGoogle(Map<String, dynamic> item, int rank) {
     final original = safePublicUrl(
       _string(item['original']) ?? _string(item['original_image']),
     );
@@ -295,7 +300,7 @@ class SerpApiMcpCollector {
     );
   }
 
-  void _trace(
+  static void _trace(
     String outcome,
     int rawRank,
     int pass, {
@@ -312,14 +317,18 @@ class SerpApiMcpCollector {
     ),
   );
 
-  void _traceAsset(MemeAsset asset, int rawRank, int pass, String outcome) =>
-      traceCollectedCandidate(
-        asset,
-        engine: 'google',
-        rawRank: rawRank,
-        pass: pass,
-        outcome: outcome,
-      );
+  static void _traceAsset(
+    MemeAsset asset,
+    int rawRank,
+    int pass,
+    String outcome,
+  ) => traceCollectedCandidate(
+    asset,
+    engine: 'google',
+    rawRank: rawRank,
+    pass: pass,
+    outcome: outcome,
+  );
 }
 
 /// Collects image metadata embedded in Naver image search documents.

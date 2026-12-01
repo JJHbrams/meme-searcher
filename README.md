@@ -31,6 +31,6 @@
 
 ## 내 서랍 밖에서도 찾으려면
 
-기본 검색 범위는 **모두**예요. 내 짤과 네이버 이미지 결과를 함께 보고, 설정에서 본인 SerpApi 키를 연결하면 **Google 이미지**까지 같은 결과 목록에 들어와요. 움직이는 짤만 보고 싶으면 **GIF**를 누르세요. [Google 이미지 연결 방법](docs/guide.md#google-이미지-연결)
+기본 검색 범위인 **모두**에서는 내 짤·네이버·Google 이미지를 한 화면에서 찾아요. Google 이미지는 기기에서 먼저 검색하고, CAPTCHA가 뜨거나 결과를 읽지 못하면 연결된 SerpApi를 한 번 사용해요. Google이 0건을 확인해 주면 검색 횟수를 아껴요. [보조 검색 연결 방법](docs/guide.md#google-이미지-연결)
 
 [홈 화면 보기](docs/media/home.png) · [실행 도움말](docs/guide.md#실행-문제) · [개발 빌드](docs/guide.md#개발-빌드) · [콘텐츠 출처와 권리](THIRD_PARTY_NOTICES.md)

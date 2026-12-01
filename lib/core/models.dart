@@ -395,7 +395,7 @@ class SearchRequest {
   ].where((value) => value.isNotEmpty).join(' ');
 }
 
-enum SearchFailure { quotaExceeded }
+enum SearchFailure { quotaExceeded, deviceCaptcha, deviceUnreadable }
 
 class SearchAttempt {
   const SearchAttempt({

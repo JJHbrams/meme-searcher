@@ -114,7 +114,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final services = _FakeServices()..deferred = false;
     await openApp(tester, services);
-    expect(find.text('Google 이미지 검색 연결'), findsOneWidget);
+    expect(find.text('보조 검색 연결 (선택)'), findsOneWidget);
     expect(find.text('업데이트 확인'), findsNothing);
     expect(find.text('Inspired by 성웅'), findsNothing);
     await tester.tap(find.text('나중에'));
@@ -122,7 +122,7 @@ void main() {
     expect(services.deferred, isTrue);
     await tester.pumpWidget(const SizedBox());
     await openApp(tester, services);
-    expect(find.text('Google 이미지 검색 연결'), findsNothing);
+    expect(find.text('보조 검색 연결 (선택)'), findsNothing);
     await tester.tap(find.text('설정'));
     await tester.pumpAndSettle();
     expect(find.text('API 키 페이지 열기'), findsOneWidget);
@@ -158,7 +158,7 @@ void main() {
     await tester.tap(find.text('복사한 키로 연결'));
     await tester.pumpAndSettle();
     expect(services.savedKey, clipboard);
-    expect(find.text('Google 이미지 검색 연결'), findsNothing);
+    expect(find.text('보조 검색 연결 (선택)'), findsNothing);
   });
 
   testWidgets(
@@ -170,7 +170,7 @@ void main() {
       await openApp(tester, services);
       await tester.tap(find.text('나중에'));
       await tester.pumpAndSettle();
-      expect(find.text('Google 이미지 검색 연결'), findsNothing);
+      expect(find.text('보조 검색 연결 (선택)'), findsNothing);
       expect(find.text('Recent asset'), findsOneWidget);
     },
   );
@@ -180,7 +180,7 @@ void main() {
       ..deferred = false
       ..hasEnvironmentKey = true;
     await openApp(tester, services);
-    expect(find.text('Google 이미지 검색 연결'), findsNothing);
+    expect(find.text('보조 검색 연결 (선택)'), findsNothing);
   });
 
   testWidgets('examples only prefill and a button press starts a search', (

@@ -45,9 +45,10 @@ class DeviceAppServices implements AppServices {
        _store = store,
        _downloader = downloader ?? SafeMediaDownloader(),
        _googleSearch = googleSearch ?? SerpApiMcpCollector().call,
-       _directGoogleSearch = directGoogleSearch ??
+       _directGoogleSearch =
+           directGoogleSearch ??
            (googleSearch == null && (Platform.isWindows || Platform.isAndroid)
-               ? DeviceGoogleImagesCollector().call
+               ? const DeviceGoogleImagesCollector().call
                : null),
        _naverSearch = naverSearch ?? NaverImageCollector().call;
 
@@ -72,6 +73,7 @@ class DeviceAppServices implements AppServices {
   int _nextFormatSlot = 0;
   final Map<String, _CachedSearch> _cache = {};
   final Map<String, Future<_CachedSearch>> _inFlightWeb = {};
+  ({String key, DateTime at, SerpApiQuota value})? _recentQuota;
   VisualMatcher? _visualMatcher;
   bool _initialized = false;
   Future<void>? _initializing;
@@ -343,13 +345,20 @@ class DeviceAppServices implements AppServices {
     required bool noResults,
   }) {
     final failed = remote.where(
-      (a) => a.status == 'failed' || a.status == 'unavailable',
+      (a) =>
+          a.status == 'failed' ||
+          a.status == 'unavailable' ||
+          (a.status == 'unconfigured' && a.failure != null),
     );
     final messages = <String>{
       for (final attempt in failed)
         if (attempt.engine == 'google' &&
             attempt.failure == SearchFailure.quotaExceeded)
           'SerpApi 검색 한도에 걸려 Google 이미지를 가져오지 못했어요.'
+        else if (attempt.failure == SearchFailure.deviceCaptcha)
+          'Google에서 CAPTCHA를 요청했어요. 보조 검색용 SerpApi 키가 연결되어 있지 않아요.'
+        else if (attempt.failure == SearchFailure.deviceUnreadable)
+          '기기에서 Google 이미지 결과를 읽지 못했어요. 보조 검색용 SerpApi 키가 연결되어 있지 않아요.'
         else if (attempt.engine == 'google')
           'Google 이미지 검색에 실패했어요.'
         else if (attempt.engine == 'naver')
@@ -463,10 +472,20 @@ class DeviceAppServices implements AppServices {
       return cached;
     }
     final inFlight = _inFlightWeb[cacheKey];
-    if (inFlight != null) return inFlight;
+    if (inFlight != null) {
+      final shared = await inFlight;
+      trace?.add({
+        'pass': plan.relaxedDialogue ? 'retry' : 'initial',
+        'shared': true,
+        ...shared.trace,
+      });
+      return shared;
+    }
     final future = _collectWebCached(cacheKey, plan, google, naver, trace);
     _inFlightWeb[cacheKey] = future;
-    return future.whenComplete(() => _inFlightWeb.remove(cacheKey));
+    return future.whenComplete(() {
+      _inFlightWeb.remove(cacheKey);
+    });
   }
 
   Future<_CachedSearch> _collectWebCached(
@@ -523,51 +542,128 @@ class DeviceAppServices implements AppServices {
     final groups = <List<MemeAsset>>[];
     final attempts = <SearchAttempt>[];
     final tasks = <Future<void>>[];
-    if (google && _directGoogleSearch != null) {
-      tasks.add(() async {
-        try {
-          final direct = await _directGoogleSearch!(plan);
-          if (direct.status == DeviceGoogleStatus.results ||
-              direct.status == DeviceGoogleStatus.empty) {
-            await _collect('google', plan, () async => direct.assets, groups, attempts);
-            return;
-          }
-          await _collectLegacyGoogle(plan, groups, attempts);
-        } catch (_) {
-          await _collectLegacyGoogle(plan, groups, attempts);
-        }
-      }());
-    } else if (google) {
-      tasks.add(_collectLegacyGoogle(plan, groups, attempts));
-    }
+    if (google) tasks.add(_collectGoogle(plan, groups, attempts));
     if (naver && _naverSearch == null) {
       attempts.add(
-        SearchAttempt(engine: 'naver', status: 'unavailable', query: plan.naverQuery),
+        SearchAttempt(
+          engine: 'naver',
+          status: 'unavailable',
+          query: plan.naverQuery,
+        ),
       );
     } else if (naver) {
-      tasks.add(_collect('naver', plan, () => _naverSearch!(plan), groups, attempts));
+      tasks.add(
+        _collect('naver', plan, () => _naverSearch!(plan), groups, attempts),
+      );
     }
     await Future.wait(tasks);
     return _CachedSearch(DateTime.now(), groups, attempts);
   }
 
-  Future<void> _collectLegacyGoogle(QueryPlan plan, List<List<MemeAsset>> groups, List<SearchAttempt> attempts) async {
-    final key = await readSerpApiKey();
-    if (_googleSearch == null || key == null || key.isEmpty) {
+  Future<void> _collectGoogle(
+    QueryPlan plan,
+    List<List<MemeAsset>> groups,
+    List<SearchAttempt> attempts,
+  ) async {
+    final direct = _directGoogleSearch;
+    SearchFailure? deviceFailure;
+    if (direct != null) {
+      DeviceGoogleResult page;
+      try {
+        page = await direct(plan);
+      } catch (_) {
+        page = const DeviceGoogleResult(DeviceGoogleStatus.unreadable);
+      }
+      CollectorTrace.emit(
+        CollectorTraceEvent(
+          engine: 'google',
+          rawRank: 0,
+          pass: plan.relaxedDialogue ? 2 : 1,
+          outcome: 'device-${page.status.name}',
+        ),
+      );
+      if (page.status == DeviceGoogleStatus.results ||
+          page.status == DeviceGoogleStatus.empty) {
+        await _collect(
+          'google',
+          plan,
+          () async => page.assets,
+          groups,
+          attempts,
+        );
+        return;
+      }
+      deviceFailure = page.status == DeviceGoogleStatus.captcha
+          ? SearchFailure.deviceCaptcha
+          : SearchFailure.deviceUnreadable;
+    }
+    // Reading credentials can itself fail. Keep that failure inside Google's
+    // leg so an available Naver response or a local match still gets ranked.
+    String? key;
+    try {
+      key = await readSerpApiKey();
+    } catch (_) {
+      attempts.add(
+        SearchAttempt(
+          engine: 'google',
+          status: 'failed',
+          query: plan.providerQuery,
+        ),
+      );
+      return;
+    }
+    final paid = _googleSearch;
+    if (paid == null || key == null || key.isEmpty) {
       attempts.add(
         SearchAttempt(
           engine: 'google',
           status: 'unconfigured',
           query: plan.providerQuery,
+          failure: deviceFailure,
         ),
       );
-    } else {
-      await _collect(
-          'google',
-          plan,
-          () => _googleSearch!(plan, key),
-          groups, attempts);
+      return;
     }
+    final credential = key;
+    await _collect(
+      'google',
+      plan,
+      () async {
+        if (direct != null) {
+          final recent = _recentQuota;
+          // The account endpoint is free. A failed balance lookup does not imply
+          // the search credits have run out; the provider has the final say.
+          SerpApiQuota? balance;
+          if (recent != null &&
+              recent.key == credential &&
+              DateTime.now().difference(recent.at) <
+                  const Duration(minutes: 1)) {
+            balance = recent.value;
+          } else {
+            try {
+              balance = await _refreshBalance(credential);
+            } catch (_) {}
+          }
+          final remaining =
+              balance?.totalRemaining ??
+              (balance?.monthlyRemaining != null
+                  ? balance!.monthlyRemaining! + (balance.extraCredits ?? 0)
+                  : null);
+          if (remaining == 0) throw SerpApiSearchQuotaException();
+          CollectorTrace.emit(
+            CollectorTraceEvent(
+              engine: 'google',
+              rawRank: 0,
+              pass: plan.relaxedDialogue ? 2 : 1,
+              outcome: 'serpapi-fallback',
+            ),
+          );
+        }
+        return paid(plan, credential);
+      },
+      groups,
+      attempts,
+    );
   }
 
   Future<List<MemeAsset>> _probeVisual(
@@ -1046,7 +1142,13 @@ class DeviceAppServices implements AppServices {
   Future<SerpApiQuota?> readSerpApiQuota() async {
     final key = await readSerpApiKey();
     if (key == null || key.isEmpty) return null;
-    return _fetchQuota(key);
+    return _refreshBalance(key);
+  }
+
+  Future<SerpApiQuota> _refreshBalance(String key) async {
+    final balance = await _fetchQuota(key);
+    _recentQuota = (key: key, at: DateTime.now(), value: balance);
+    return balance;
   }
 
   @override
