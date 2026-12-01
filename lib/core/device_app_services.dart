@@ -45,7 +45,10 @@ class DeviceAppServices implements AppServices {
        _store = store,
        _downloader = downloader ?? SafeMediaDownloader(),
        _googleSearch = googleSearch ?? SerpApiMcpCollector().call,
-       _directGoogleSearch = directGoogleSearch,
+       _directGoogleSearch = directGoogleSearch ??
+           (googleSearch == null && (Platform.isWindows || Platform.isAndroid)
+               ? DeviceGoogleImagesCollector().call
+               : null),
        _naverSearch = naverSearch ?? NaverImageCollector().call;
 
   final MemeCatalog catalog;
@@ -68,6 +71,7 @@ class DeviceAppServices implements AppServices {
   );
   int _nextFormatSlot = 0;
   final Map<String, _CachedSearch> _cache = {};
+  final Map<String, Future<_CachedSearch>> _inFlightWeb = {};
   VisualMatcher? _visualMatcher;
   bool _initialized = false;
   Future<void>? _initializing;
@@ -458,6 +462,20 @@ class DeviceAppServices implements AppServices {
       });
       return cached;
     }
+    final inFlight = _inFlightWeb[cacheKey];
+    if (inFlight != null) return inFlight;
+    final future = _collectWebCached(cacheKey, plan, google, naver, trace);
+    _inFlightWeb[cacheKey] = future;
+    return future.whenComplete(() => _inFlightWeb.remove(cacheKey));
+  }
+
+  Future<_CachedSearch> _collectWebCached(
+    String cacheKey,
+    QueryPlan plan,
+    bool google,
+    bool naver,
+    List<Map<String, dynamic>>? trace,
+  ) async {
     final stats = <String, int>{};
     final samples = <String, List<Map<String, dynamic>>>{};
     Future<_CachedSearch> run() => _fetchWeb(plan, google, naver);
