@@ -47,7 +47,7 @@ void main() {
             engines: ['google'],
           ),
         ]),
-        paid: (_, __) async {
+        paid: (_, _) async {
           paid++;
           return const [];
         },
@@ -67,7 +67,7 @@ void main() {
           direct++;
           return const DeviceGoogleResult(DeviceGoogleStatus.unreadable);
         },
-        paid: (_, __) async {
+        paid: (_, _) async {
           paid++;
           return const [];
         },
@@ -185,11 +185,12 @@ void main() {
         containsAll(['saved', 'naver-control']),
       );
       expect(paid, remaining);
-      if (remaining == 0)
+      if (remaining == 0) {
         expect(
           response.attempts.firstWhere((a) => a.engine == 'google').failure,
           SearchFailure.quotaExceeded,
         );
+      }
     }
   });
 }
