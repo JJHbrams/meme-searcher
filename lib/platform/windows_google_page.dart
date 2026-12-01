@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
 
+import 'windows_webview_environment.dart';
+
 const _terminalStatuses = <String>{'results', 'empty', 'captcha', 'unreadable'};
 
 /// Reads one already-rendered Google search document through the normal
@@ -29,7 +31,7 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
   if (!Platform.isWindows ||
       !_isAllowedGoogleSearch(url) ||
       script.trim().isEmpty) {
-    return const {'status': 'unreadable'};
+    return const {'status': 'unreadable', 'reason': 'preflight'};
   }
 
   final controller = WebviewController();
@@ -43,8 +45,9 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
   var downloadStarted = false;
   try {
     if (await WebviewController.getWebViewVersion() == null) {
-      return const {'status': 'unreadable'};
+      return const {'status': 'unreadable', 'reason': 'runtime-missing'};
     }
+    await initializeWindowsWebViewEnvironment();
     await controller.initialize();
     await controller.setSize(const Size(1280, 800));
     await controller.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
@@ -53,6 +56,7 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
 
     urlSubscription = controller.url.listen((value) {
       final current = Uri.tryParse(value);
+      if (current?.scheme == 'about' && current?.path == 'blank') return;
       if (current == null || !_isAllowedGoogleSearch(current)) {
         unsafeTopLevelUrl = true;
       }
@@ -74,7 +78,14 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
     final deadline = DateTime.now().add(const Duration(seconds: 12));
     while (DateTime.now().isBefore(deadline)) {
       if (unsafeTopLevelUrl || navigationFailed || downloadStarted) {
-        return const {'status': 'unreadable'};
+        return {
+          'status': 'unreadable',
+          'reason': unsafeTopLevelUrl
+              ? 'top-level-url'
+              : navigationFailed
+              ? 'load-error'
+              : 'download',
+        };
       }
       if (!navigationCompleted) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -84,7 +95,7 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
       final current = await controller.executeScript('location.href');
       final currentUrl = current is String ? Uri.tryParse(current) : null;
       if (currentUrl == null || !_isAllowedGoogleSearch(currentUrl)) {
-        return const {'status': 'unreadable'};
+        return const {'status': 'unreadable', 'reason': 'current-url'};
       }
       final pageResult = _asPageResult(await controller.executeScript(script));
       final status = pageResult['status'];
@@ -95,15 +106,18 @@ Future<Map<String, dynamic>> _readWindowsGooglePage(
       if (status is String && _terminalStatuses.contains(status)) {
         return pageResult;
       }
-      return const {'status': 'unreadable'};
+      return const {'status': 'unreadable', 'reason': 'script-shape'};
     }
-    return const {'status': 'unreadable'};
+    return {
+      'status': 'unreadable',
+      'reason': navigationCompleted ? 'script-timeout' : 'navigation-timeout',
+    };
   } on MissingPluginException {
-    return const {'status': 'unreadable'};
+    return const {'status': 'unreadable', 'reason': 'plugin-missing'};
   } on PlatformException {
-    return const {'status': 'unreadable'};
+    return const {'status': 'unreadable', 'reason': 'platform'};
   } on FormatException {
-    return const {'status': 'unreadable'};
+    return const {'status': 'unreadable', 'reason': 'script-format'};
   } finally {
     await loadingSubscription?.cancel();
     await downloadSubscription?.cancel();
@@ -119,18 +133,23 @@ Map<String, dynamic> _asPageResult(Object? raw) {
     try {
       decoded = jsonDecode(raw);
     } on FormatException {
-      return const {'status': 'unreadable'};
+      return const {'status': 'unreadable', 'reason': 'script-json'};
     }
   }
-  if (decoded is! Map) return const {'status': 'unreadable'};
+  if (decoded is! Map) {
+    return const {'status': 'unreadable', 'reason': 'script-not-map'};
+  }
   final result = <String, dynamic>{
     for (final entry in decoded.entries) entry.key.toString(): entry.value,
   };
-  return result['status'] is String ? result : const {'status': 'unreadable'};
+  return result['status'] is String
+      ? result
+      : const {'status': 'unreadable', 'reason': 'script-status'};
 }
 
 bool _isAllowedGoogleSearch(Uri url) {
   final host = url.host.toLowerCase();
-  return (host == 'google.com' || host.endsWith('.google.com')) &&
-      (url.path == '/search' || url.path == '/sorry');
+  return url.scheme == 'https' &&
+      (host == 'google.com' || host.endsWith('.google.com')) &&
+      (url.path == '/search' || url.path == '/sorry' || url.path == '/sorry/');
 }
