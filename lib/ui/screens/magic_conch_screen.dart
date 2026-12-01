@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
 
+import '../../platform/windows_webview_environment.dart';
+
 const _conchViewType = 'dev.memesearcher.meme_searcher/magic_conch';
 const _mediaActionsChannel = MethodChannel(
   'dev.memesearcher.meme_searcher/media_actions',
@@ -237,9 +239,7 @@ class _MagicConchScreenState extends State<MagicConchScreen> {
       throw StateError('Missing bundled Magical Conch app');
     }
     if (!mounted) return false;
-    await WebviewController.initializeEnvironment(
-      additionalArguments: '--autoplay-policy=no-user-gesture-required',
-    );
+    await initializeWindowsWebViewEnvironment();
     if (!mounted) return false;
     await controller.initialize();
     if (!mounted) return false;
