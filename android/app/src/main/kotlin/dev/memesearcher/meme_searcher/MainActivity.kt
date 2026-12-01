@@ -69,9 +69,18 @@ class MainActivity : FlutterActivity() {
                     result.error("invalid_argument", "url and script are required.", null)
                     return@setMethodCallHandler
                 }
-                googleImagesSearch?.cancel()
+                if (googleImagesSearch?.isActive == true) {
+                    result.success("{\"status\":\"unreadable\",\"reason\":\"busy\"}")
+                    return@setMethodCallHandler
+                }
+                val parsed = try { Uri.parse(url) } catch (_: Exception) { null }
+                if (parsed == null || parsed.scheme != "https" ||
+                    parsed.host != "www.google.com" || parsed.path != "/search") {
+                    result.success("{\"status\":\"unreadable\",\"reason\":\"invalid_url\"}")
+                    return@setMethodCallHandler
+                }
                 googleImagesSearch = GoogleImagesSearch(this)
-                googleImagesSearch!!.start(url, script, result)
+                googleImagesSearch!!.start(parsed.toString(), script, result)
             }
     }
 
@@ -341,6 +350,8 @@ class MainActivity : FlutterActivity() {
 private class GoogleImagesSearch(
     private val activity: Activity,
 ) {
+    var isActive: Boolean = false
+        private set
     private val handler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
     private var callback: MethodChannel.Result? = null
@@ -366,12 +377,22 @@ private class GoogleImagesSearch(
 
     fun start(url: String, syncScript: String, result: MethodChannel.Result) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        isActive = true
         callback = result
         script = syncScript
         deadline = System.currentTimeMillis() + TIMEOUT_MS
         val view = WebView(activity).apply {
-            layoutParams = ViewGroup.LayoutParams(1, 1)
-            alpha = 0.01f
+            // Keep a realistic drawing viewport for Google layout guards while
+            // remaining an invisible, non-interactive background transaction.
+            val metrics = resources.displayMetrics
+            val width = minOf(metrics.widthPixels, 960)
+            val height = minOf(metrics.heightPixels, 640)
+            layoutParams = ViewGroup.LayoutParams(width, height)
+            alpha = 0f
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isClickable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -381,9 +402,21 @@ private class GoogleImagesSearch(
             settings.mediaPlaybackRequiresUserGesture = true
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame
+                    if (request.isForMainFrame) {
+                        val uri = request.url
+                        if (uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/sorry/") {
+                            finish("{\"status\":\"captcha\"}")
+                        }
+                        true
+                    } else false
                 @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                    if (url.startsWith("https://www.google.com/sorry/")) finish("{\"status\":\"captcha\"}")
+                    return true
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) finish("{\"status\":\"unreadable\"}")
+                }
             }
         }
         webView = view
@@ -399,6 +432,7 @@ private class GoogleImagesSearch(
     private fun finish(value: String?) {
         if (done) return
         done = true
+        isActive = false
         handler.removeCallbacksAndMessages(null)
         webView?.stopLoading()
         (webView?.parent as? ViewGroup)?.removeView(webView)
