@@ -264,6 +264,45 @@ void main() {
       },
     );
 
+    test(
+      'unregistered dialogue favors a source scene over a fan illustration',
+      () {
+        const quote = '끝까지 내가 기다리고 있었어';
+        final plan = planner.plan(const SearchRequest(query: quote));
+        const original = MemeAsset(
+          id: 'original',
+          title: '애니메이션 공식 클립 12화 끝까지 내가 기다리고 있었어',
+          origin: 'web',
+          originalProviderRank: 6,
+        );
+        const illustration = MemeAsset(
+          id: 'illustration',
+          title: '끝까지 내가 기다리고 있었어 팬아트 일러스트',
+          origin: 'web',
+          originalProviderRank: 1,
+        );
+        const ambiguous = MemeAsset(
+          id: 'ambiguous',
+          title: '끝까지 내가 기다리고 있었어 짤',
+          origin: 'web',
+          originalProviderRank: 2,
+        );
+        expect(plan.memeIntent?.profile, isNull);
+        expect(
+          ranking
+              .rank([illustration, ambiguous, original], plan)
+              .map((item) => item.id),
+          ['original', 'ambiguous', 'illustration'],
+        );
+        final topic = planner.plan(const SearchRequest(query: '서울 야경 사진'));
+        expect(topic.memeIntent?.isUnregisteredKoreanDialogue, isFalse);
+        final requestedParody = planner.plan(
+          const SearchRequest(query: '$quote 패러디'),
+        );
+        expect(requestedParody.memeIntent?.prefersOriginalScenes, isFalse);
+      },
+    );
+
     test('Waldo aliases retrieve and rank game source evidence first', () {
       for (final phrase in ['힘세고 강한아침', '안녕하신가! 힘세고 강한 아침?', '왈도체']) {
         final query = planner.plan(

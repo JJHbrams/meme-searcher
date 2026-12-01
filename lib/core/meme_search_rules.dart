@@ -49,12 +49,18 @@ class MemeSearchIntent {
   bool get isUnregisteredKoreanDialogue {
     if (profile != null || !_koreanDialogueText.hasMatch(subject)) return false;
     final words = subject.split(' ');
+    final last = words.last;
     return words.length <= 8 &&
         (words.any(
               (word) =>
                   word.length >= 3 && _koreanDialogueEnding.hasMatch(word),
             ) ||
-            (words.last.length >= 3 && words.last.endsWith('야')));
+            (last.length >= 3 && last.endsWith('야')) ||
+            (words.length >= 3 &&
+                _shortCommands.contains(last) &&
+                words
+                    .take(words.length - 1)
+                    .any((word) => word.length >= 2 && word.endsWith('고'))));
   }
 
   bool looksLikeUnregisteredName(String input) {
@@ -74,6 +80,13 @@ class MemeSearchIntent {
 
   bool matchesExactDialogue(MemeAsset asset) =>
       isUnregisteredKoreanDialogue && _contains(_evidence(asset), subject);
+
+  bool get prefersOriginalScenes =>
+      isUnregisteredKoreanDialogue &&
+      !_derivativeDialogueTitle.hasMatch(subject);
+
+  bool hasOriginalSceneEvidence(MemeAsset asset) =>
+      prefersOriginalScenes && (_dialogueSceneScore(asset) ?? 0) >= 75;
 
   String? get dialogueAnchor {
     if (!isUnregisteredKoreanDialogue) return null;
@@ -111,6 +124,11 @@ class MemeSearchIntent {
         : _matchesProfile(text);
     if (!related) return shortVideo ? -105 : -58;
 
+    if (prefersOriginalScenes) {
+      final originScore = _dialogueSceneScore(asset);
+      if (originScore != null) return originScore;
+    }
+
     final generalCue =
         _memeCues.any((cue) => _contains(text, cue)) ||
         _koreanMemeTitleCue.hasMatch(_tokens(asset.title));
@@ -128,6 +146,18 @@ class MemeSearchIntent {
     if (_portraitCues.any((cue) => _contains(text, cue))) return -45;
     if (shortVideo) return -24;
     return 5;
+  }
+
+  static int? _dialogueSceneScore(MemeAsset asset) {
+    final title = _tokens(asset.title);
+    // Titles describe the hosting page, so even strong source cues are
+    // evidence for ranking, not confirmation that the image is a frame.
+    if (_derivativeDialogueTitle.hasMatch(title)) return -55;
+    if (_originalDialogueTitle.hasMatch(title)) return 90;
+    if (_hostMatches(asset.sourceUrl, _officialSceneHosts)) return 82;
+    if (_sceneDialogueTitle.hasMatch(title)) return 75;
+    if (_referencedDialogueImage.hasMatch(title)) return 15;
+    return null;
   }
 
   bool _matchesInput(String text) {
@@ -267,8 +297,31 @@ class MemeSearchIntent {
   );
   static final _koreanDialogueText = RegExp(r'^[가-힣]+(?: [가-힣]+)+$');
   static final _koreanDialogueEnding = RegExp(
-    r'(?:이야|거야|었어|없어|있어|잖아|할까|해요|했어|했지|했냐|나요|하지마|가자|하자|세요|겠다|갈게|간다|줘)$',
+    r'(?:이야|거야|[았었였했됐줬갔왔]어|없어|있어|잖아|할까|해요|했지|했냐|나요|하지마|가자|하자|세요|겠다|갈게|간다|줘|라니|구나|인가|거든|할래|맞아)$',
   );
+  static const _shortCommands = {'가', '와', '해', '봐', '줘'};
+  static final _derivativeDialogueTitle = RegExp(
+    r'패러디|팬 ?아트|팬 ?메이드|일러스트|합성|그림일기|코스프레|성대 ?모사|재연|따라 ?하기|ai ?생성',
+  );
+  static final _originalDialogueTitle = RegExp(
+    r'(?:^| )(?:원본(?: ?(?:영상|장면|대사|짤))?|무편집|본편 ?캡처)(?: |$)',
+  );
+  static final _sceneDialogueTitle = RegExp(
+    r'명장면|장면 ?캡처|스틸 ?컷|본편 ?클립|공식 ?클립|인게임 ?화면|게임 ?화면',
+  );
+  static final _referencedDialogueImage = RegExp(
+    r'(?:^| )대충 .{2,60}(?:짤|밈)(?: |$)',
+  );
+  static const _officialSceneHosts = {
+    'allvod.sbs.co.kr',
+    'programs.sbs.co.kr',
+    'playvod.imbc.com',
+    'program.imbc.com',
+    'program.kbs.co.kr',
+    'vod.kbs.co.kr',
+    'vod.jtbc.co.kr',
+    'tvn.cjenm.com',
+  };
   static final _koreanMemeTitleCue = RegExp(
     r'(?:^| )[가-힣]*(?:움짤|짤방|짤|밈)(?: |$)',
   );

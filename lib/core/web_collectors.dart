@@ -264,9 +264,13 @@ class NaverImageCollector {
     final seen = <String>{};
     final assets = <MemeAsset>[];
     final dialogueFallback = <MemeAsset>[];
+    final originalScenes = <MemeAsset>[];
     var providerRank = 0;
     for (final item in _objectsWithOriginalUrl(html)) {
-      if (assets.length >= _maxProviderResults) break;
+      if (assets.length >= _maxProviderResults &&
+          plan.memeIntent?.prefersOriginalScenes != true) {
+        break;
+      }
       final original = safePublicUrl(_string(item['originalUrl']));
       if (original == null || !seen.add(original)) continue;
       final source = safePublicUrl(_string(item['link']));
@@ -297,14 +301,33 @@ class NaverImageCollector {
       );
       switch (_matchConcept(asset, plan)) {
         case _ConceptMatch.exact:
-          assets.add(asset);
+          if (assets.length < _maxProviderResults) {
+            assets.add(asset);
+          } else if (originalScenes.length < 8 &&
+              plan.memeIntent?.hasOriginalSceneEvidence(asset) == true) {
+            originalScenes.add(asset);
+          }
         case _ConceptMatch.dialogue:
           if (dialogueFallback.length < 8) dialogueFallback.add(asset);
+          if (originalScenes.length < 8 &&
+              plan.memeIntent?.hasOriginalSceneEvidence(asset) == true) {
+            originalScenes.add(asset);
+          }
         case _ConceptMatch.none:
           break;
       }
     }
-    return assets.isEmpty ? dialogueFallback : assets;
+    if (assets.isEmpty) {
+      final selected = originalScenes.map((scene) => scene.id).toSet();
+      return [
+        ...originalScenes,
+        ...dialogueFallback.where((asset) => !selected.contains(asset.id)),
+      ].take(8).toList();
+    }
+    return [
+      ...assets.take(_maxProviderResults - originalScenes.length),
+      ...originalScenes,
+    ];
   }
 
   Iterable<Map<String, dynamic>> _objectsWithOriginalUrl(String value) sync* {

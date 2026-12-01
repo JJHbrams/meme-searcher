@@ -411,4 +411,33 @@ void main() {
     ).call(search);
     expect(rows.single.originalUrl, 'https://images.example/exact.png');
   });
+
+  test(
+    'Naver preserves a source-scene variant beside an exact fan caption',
+    () async {
+      final planner = QueryPlanner(MemeCatalog.bundled);
+      final requested = <String>[];
+      final collector = NaverImageCollector(
+        client: MockClient((request) async {
+          requested.add(request.url.queryParameters['query']!);
+          return http.Response(
+            '''
+        {"originalUrl":"https://images.example/fan.png","title":"내가 먼저 기다리고 있었어 팬아트"}
+        {"originalUrl":"https://images.example/real.png","title":"장면 캡처 내가 먼저 너를 기다리고 있었어"}
+        {"originalUrl":"https://images.example/other.png","title":"장면 캡처 잠시 전까지 있었어"}
+        ''',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          );
+        }),
+      );
+      final plan = planner.plan(const SearchRequest(query: '내가 먼저 기다리고 있었어'));
+      final rows = await collector(plan);
+      expect(rows.map((row) => row.originalUrl), [
+        'https://images.example/fan.png',
+        'https://images.example/real.png',
+      ]);
+      expect(requested, [plan.naverQuery]);
+    },
+  );
 }
