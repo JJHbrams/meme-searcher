@@ -37,6 +37,15 @@ class MemeSearchTrend {
   final String through;
 }
 
+const _waldoGameTitles = [
+  '마이트 앤 매직 6',
+  '마이트 앤 매직 VI',
+  'Might and Magic 6',
+  'Might and Magic VI',
+  'Might & Magic 6',
+  'Might & Magic VI',
+];
+
 const List<MemeSearchProfile> memeSearchProfiles = [
   // Tenor: https://tenor.com/view/whoopah-chandler-friends-woop-gif-9170443
   MemeSearchProfile(
@@ -56,6 +65,21 @@ const List<MemeSearchProfile> memeSearchProfiles = [
     koreanQuery: '덤블도어 침착하게 물었다 불의 잔 밈',
     anchors: ['Dumbledore', '덤블도어'],
     cues: ['asked calmly', 'angry book adaptation', 'did you put your name'],
+  ),
+  // https://inmun360.culture.go.kr/content/357.do?cid=2367307&mode=view&page=19
+  MemeSearchProfile(
+    id: 'waldo-strong-morning',
+    aliases: [
+      '힘세고 강한 아침',
+      '안녕하신가 힘세고 강한 아침',
+      '안녕하신가 힘세고 강한 아침 만일 내게 물어보면 나는 왈도',
+      '만일 내게 물어보면 나는 왈도',
+      '나는 왈도',
+      '왈도체',
+    ],
+    query: '힘세고 강한 아침 왈도 마이트 앤 매직 6',
+    anchors: ['왈도체', '나는 왈도', ..._waldoGameTitles],
+    cues: _waldoGameTitles,
   ),
   // https://nvidianews.nvidia.com/news/nvidia-board-reinstates-jensen-huang-as-president-ceo-and-board-director/
   // Creator parody: https://www.youtube.com/watch?v=xmcNIQD4sdw

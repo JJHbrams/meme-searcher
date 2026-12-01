@@ -264,6 +264,50 @@ void main() {
       },
     );
 
+    test('Waldo aliases retrieve and rank game source evidence first', () {
+      for (final phrase in ['힘세고 강한아침', '안녕하신가! 힘세고 강한 아침?', '왈도체']) {
+        final query = planner.plan(
+          SearchRequest(query: phrase),
+          now: activeDate,
+        );
+        expect(query.memeIntent?.profile?.id, 'waldo-strong-morning');
+        expect(query.providerQuery, '힘세고 강한 아침 왈도 마이트 앤 매직 6');
+        expect(query.naverQuery, query.providerQuery);
+      }
+      final plan = planner.plan(
+        const SearchRequest(query: '힘세고 강한아침'),
+        now: activeDate,
+      );
+      const origin = MemeAsset(
+        id: 'game',
+        title: 'Might & Magic VI 한국어판 스크린샷',
+        origin: 'web',
+        originalProviderRank: 9,
+      );
+      const parody = MemeAsset(
+        id: 'parody',
+        title: '힘세고 강한 아침 왈도체 패러디',
+        origin: 'web',
+        originalProviderRank: 2,
+      );
+      const illustration = MemeAsset(
+        id: 'illustration',
+        title: '힘세고 강한 아침 애니 일러스트',
+        origin: 'web',
+        originalProviderRank: 1,
+      );
+      expect(plan.memeIntent?.acceptsNaver(origin), isTrue);
+      expect(plan.memeIntent?.acceptsNaver(illustration), isFalse);
+      expect(
+        ranking
+            .rank([illustration, parody, origin], plan)
+            .map((asset) => asset.id),
+        ['game', 'parody', 'illustration'],
+      );
+      final everyday = planner.plan(const SearchRequest(query: '좋은 아침'));
+      expect(everyday.memeIntent?.profile, isNull);
+    });
+
     test('ranks known parody and classic evidence above portrait and generic TikTok', () {
       final currentPlan = planner.plan(
         const SearchRequest(query: 'Jenson Hwang'),
