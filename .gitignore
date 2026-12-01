@@ -9,6 +9,7 @@ dist/
 /.meme-update-*/
 /flutter_windows.dll
 /WebView2Loader.dll
+/dartjni.dll
 /*_plugin.dll
 /native_assets.json
 /data/

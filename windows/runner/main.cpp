@@ -37,7 +37,7 @@ bool WaitForPreviousProcess(std::vector<std::string>& arguments) {
 bool StartOrActivate(FlutterWindow& window, bool software_adapter) {
   const auto create = [&window, software_adapter]() {
     ScopedWarpProfile profile(software_adapter);
-    return window.Create(kAppTitle, {10, 10}, {1280, 720});
+    return window.Create(kAppTitle, {10, 10}, {1280, 900});
   };
   if (IsHeadlessTestMode()) return create();
 
