@@ -228,6 +228,7 @@ class RankingService {
     final memeEvidence = plan.memeIntent?.candidateScore(asset) ?? 0;
     score += memeEvidence;
     if (asset.isWeb) {
+      if (asset.title.length > 160) score -= 30;
       // Preserve the search engine's image relevance when a community post has
       // an uninformative title. Transport, file format and source alone must
       // never turn an unrelated image into a stronger subject match.

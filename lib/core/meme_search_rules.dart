@@ -216,20 +216,17 @@ class MemeSearchIntent {
     if (current && (generalCue || memeSource || scene)) {
       return 105 + versionScore;
     }
-    if (shortVideo)
+    if (shortVideo) {
       return (scene
               ? 20
               : generalCue
               ? 0
               : -24) +
           versionScore;
-    if (memeSource)
-      return (scene
-              ? 90
-              : generalCue
-              ? 70
-              : 55) +
-          versionScore;
+    }
+    if (memeSource) {
+      return (scene ? 90 : 70) + versionScore;
+    }
     if (scene) return 75 + versionScore;
     if (generalCue) return 48 + versionScore;
     if (_portraitCues.any((cue) => _contains(text, cue))) return -45;
