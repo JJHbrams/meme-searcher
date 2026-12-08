@@ -10,11 +10,15 @@ void main() {
   final activeDate = DateTime(2026, 11, 27);
 
   group('meme search rules', () {
-    test('dates only the Google search for name-shaped unregistered input', () {
+    test('names keep classic memes available unless recent is requested', () {
       for (final name in ['Elon Musk', 'pedro pascal', 'Rihanna', '김두한']) {
         final plan = planner.plan(SearchRequest(query: name), now: activeDate);
         expect(plan.memeIntent?.profile, isNull, reason: name);
-        expect(plan.googleRecentDays, 30, reason: name);
+        expect(plan.googleRecentDays, isNull, reason: name);
+        expect(
+          planner.plan(SearchRequest(query: '요즘 $name')).googleRecentDays,
+          30,
+        );
         expect(plan.naverQuery, startsWith(name), reason: name);
       }
       for (final query in [
@@ -50,7 +54,7 @@ void main() {
       'keeps a credible all-time meme among the first three recent results',
       () {
         final plan = planner.plan(
-          const SearchRequest(query: 'Elon Musk'),
+          const SearchRequest(query: '요즘 Elon Musk'),
           now: activeDate,
         );
         MemeAsset candidate(
@@ -127,7 +131,7 @@ void main() {
 
     test('uses a corroborating source date for the recent bonus', () {
       final plan = planner.plan(
-        const SearchRequest(query: 'Elon Musk'),
+        const SearchRequest(query: '요즘 Elon Musk'),
         now: activeDate,
       );
       const post = MemeAsset(

@@ -26,7 +26,7 @@ import 'visual_matcher.dart';
 /// Device-local implementation. Web collectors deliberately remain injectable:
 /// this keeps the user-owned API key out of UI code and makes partial failures
 /// independent from the local library.
-class DeviceAppServices implements AppServices {
+class DeviceAppServices implements AppServices, ProgressiveSearchServices {
   DeviceAppServices({
     this.catalog = MemeCatalog.bundled,
     AssetBundle? bundle,
@@ -66,6 +66,7 @@ class DeviceAppServices implements AppServices {
   final RankingService _ranking = const RankingService();
   final SafeMediaDownloader _downloader;
   final Map<String, Future<String?>> _formatProbes = {};
+  final Map<String, Future<_ProbedAsset?>> _visualProbes = {};
   final List<Future<void>> _formatProbeSlots = List.filled(
     3,
     Future<void>.value(),
@@ -113,6 +114,31 @@ class DeviceAppServices implements AppServices {
   @override
   Future<SearchResponse> search(SearchRequest request) => _search(request);
 
+  @override
+  Stream<SearchResponse> searchProgressively(SearchRequest request) {
+    late StreamController<SearchResponse> controller;
+    controller = StreamController<SearchResponse>(
+      onListen: () {
+        unawaited(() async {
+          try {
+            final response = await _search(
+              request,
+              onProgress: (partial) {
+                if (controller.hasListener) controller.add(partial);
+              },
+            );
+            if (controller.hasListener) controller.add(response);
+          } catch (error, stack) {
+            if (controller.hasListener) controller.addError(error, stack);
+          } finally {
+            unawaited(controller.close());
+          }
+        }());
+      },
+    );
+    return controller.stream;
+  }
+
   /// Most recent local diagnostic traces, newest first. Shared by the app
   /// and MCP since both call [search] through the same code path.
   Future<List<SearchTraceRecord>> recentSearchTraces({int limit = 5}) async {
@@ -159,6 +185,7 @@ class DeviceAppServices implements AppServices {
   Future<SearchResponse> _search(
     SearchRequest request, {
     bool mcpLibrary = false,
+    void Function(SearchResponse)? onProgress,
   }) async {
     await initialize();
     final planner = QueryPlanner(catalog);
@@ -174,6 +201,34 @@ class DeviceAppServices implements AppServices {
     final traceEvents = request.trace ? <CandidateTraceEvent>[] : null;
     final providerTrace = request.trace ? <Map<String, dynamic>>[] : null;
     var localCandidates = const <MemeAsset>[];
+    void publish(
+      List<List<MemeAsset>> remote,
+      List<SearchAttempt> remoteAttempts,
+    ) {
+      if (onProgress == null) return;
+      final quick =
+          _filterMedia(
+                _ranking.mergeAndRank([...groups, ...remote], plan),
+                request.filter,
+              )
+              .map(
+                (asset) => _store!.applyStoredState(
+                  asset.isWeb
+                      ? asset.copyWith(submittedQuery: request.fullQuery)
+                      : asset,
+                ),
+              )
+              .toList();
+      if (quick.isEmpty) return;
+      onProgress(
+        SearchResponse(
+          assets: _feedback.rerank(feedbackQuery, quick),
+          attempts: [...attempts, ...remoteAttempts],
+          scope: request.scope,
+        ),
+      );
+    }
+
     if (request.scope != SearchScope.web) {
       final local = await library(
         filter: request.filter,
@@ -214,7 +269,13 @@ class DeviceAppServices implements AppServices {
       );
     }
     if (request.scope != SearchScope.library) {
-      final remote = await _webCandidates(plan, trace: providerTrace);
+      publish(const [], const []);
+      final remote = await _webCandidates(
+        plan,
+        trace: providerTrace,
+        onProgress: onProgress == null ? null : publish,
+      );
+      publish(remote.groups, remote.attempts);
       groups.addAll(remote.groups);
       attempts.addAll(remote.attempts);
     }
@@ -453,6 +514,7 @@ class DeviceAppServices implements AppServices {
     QueryPlan plan, {
     Set<String>? engines,
     List<Map<String, dynamic>>? trace,
+    void Function(List<List<MemeAsset>>, List<SearchAttempt>)? onProgress,
   }) async {
     final google = engines == null || engines.contains('google');
     final naver = engines == null || engines.contains('naver');
@@ -481,7 +543,14 @@ class DeviceAppServices implements AppServices {
       });
       return shared;
     }
-    final future = _collectWebCached(cacheKey, plan, google, naver, trace);
+    final future = _collectWebCached(
+      cacheKey,
+      plan,
+      google,
+      naver,
+      trace,
+      onProgress,
+    );
     _inFlightWeb[cacheKey] = future;
     return future.whenComplete(() {
       _inFlightWeb.remove(cacheKey);
@@ -494,10 +563,11 @@ class DeviceAppServices implements AppServices {
     bool google,
     bool naver,
     List<Map<String, dynamic>>? trace,
+    void Function(List<List<MemeAsset>>, List<SearchAttempt>)? onProgress,
   ) async {
     final stats = <String, int>{};
     final samples = <String, List<Map<String, dynamic>>>{};
-    Future<_CachedSearch> run() => _fetchWeb(plan, google, naver);
+    Future<_CachedSearch> run() => _fetchWeb(plan, google, naver, onProgress);
     // Keep the bounded collection snapshot with its short-lived cache entry.
     // A later traced cache hit can be explained without another paid search.
     final fresh = await CollectorTrace.capture(
@@ -538,11 +608,16 @@ class DeviceAppServices implements AppServices {
     QueryPlan plan,
     bool google,
     bool naver,
+    void Function(List<List<MemeAsset>>, List<SearchAttempt>)? onProgress,
   ) async {
     final groups = <List<MemeAsset>>[];
     final attempts = <SearchAttempt>[];
     final tasks = <Future<void>>[];
-    if (google) tasks.add(_collectGoogle(plan, groups, attempts));
+    void publish() => onProgress?.call([
+      for (final group in groups) List.of(group),
+    ], List.of(attempts));
+    if (google)
+      tasks.add(_collectGoogle(plan, groups, attempts).then((_) => publish()));
     if (naver && _naverSearch == null) {
       attempts.add(
         SearchAttempt(
@@ -553,7 +628,13 @@ class DeviceAppServices implements AppServices {
       );
     } else if (naver) {
       tasks.add(
-        _collect('naver', plan, () => _naverSearch!(plan), groups, attempts),
+        _collect(
+          'naver',
+          plan,
+          () => _naverSearch!(plan),
+          groups,
+          attempts,
+        ).then((_) => publish()),
       );
     }
     await Future.wait(tasks);
@@ -673,13 +754,10 @@ class DeviceAppServices implements AppServices {
     final targets = _ranking.probeTargets(
       assets.where((asset) => asset.isWeb).toList(),
     );
-    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
     var next = 0;
     final completed = <String, _ProbedAsset>{};
-    Future<_ProbedAsset?> probe() async {
-      if (next >= targets.length || DateTime.now().isAfter(deadline))
-        return null;
-      final asset = targets[next++];
+    Future<_ProbedAsset?> inspect(MemeAsset asset) async {
       try {
         final url = asset.isPreviewOnly ? asset.previewUrl : asset.originalUrl;
         if (url == null || url.isEmpty) return null;
@@ -701,13 +779,29 @@ class DeviceAppServices implements AppServices {
           plan.familyId,
           tags: tags,
         );
-        if (DateTime.now().isAfter(deadline)) return null;
         final result = _ProbedAsset(media.asset, score);
-        completed[result.asset.id] = result;
         return result;
       } catch (_) {
         return null;
       }
+    }
+
+    Future<_ProbedAsset?> probe() async {
+      if (next >= targets.length || DateTime.now().isAfter(deadline))
+        return null;
+      final asset = targets[next++];
+      final key =
+          '${RankingService.candidateKey(asset)}|${plan.familyId}|'
+          '${({...plan.tagIds, ...plan.tagTerms}.toList()..sort()).join(',')}';
+      if (_visualProbes.length >= 64 && !_visualProbes.containsKey(key)) {
+        _visualProbes.remove(_visualProbes.keys.first);
+      }
+      final pending = _visualProbes.putIfAbsent(key, () => inspect(asset));
+      final result = await pending;
+      if (result != null && DateTime.now().isBefore(deadline)) {
+        completed[asset.id] = result;
+      }
+      return result;
     }
 
     Future<void> worker() async {
@@ -717,14 +811,27 @@ class DeviceAppServices implements AppServices {
     }
 
     await Future.wait(List.generate(4, (_) => worker()))
-        .timeout(const Duration(seconds: 12), onTimeout: () => const <void>[]);
+        .timeout(const Duration(seconds: 3), onTimeout: () => const <void>[]);
     final byId = Map<String, _ProbedAsset>.unmodifiable(completed);
     return _ranking.rank(
       assets.map((asset) {
         final probed = byId[asset.id];
         return probed == null
             ? asset
-            : probed.asset.copyWith(visualScore: probed.score);
+            : asset.copyWith(
+                format: probed.asset.format,
+                mime: probed.asset.mime,
+                width: probed.asset.width,
+                height: probed.asset.height,
+                frames: probed.asset.frames,
+                bytes: probed.asset.bytes,
+                animated: probed.asset.animated,
+                motionVerified: probed.asset.motionVerified,
+                verified: probed.asset.verified,
+                inspectionStatus: probed.asset.inspectionStatus,
+                inspectionReason: probed.asset.inspectionReason,
+                visualScore: probed.score,
+              );
       }).toList(),
       plan,
     );

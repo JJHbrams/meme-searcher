@@ -1,6 +1,12 @@
 import 'models.dart';
 import 'serpapi_account.dart';
 
+/// Optional live snapshots; the final snapshot follows the same contract as
+/// [AppServices.search]. A slow provider must not hide an available result.
+abstract interface class ProgressiveSearchServices {
+  Stream<SearchResponse> searchProgressively(SearchRequest request);
+}
+
 abstract interface class AppServices {
   Future<void> initialize();
 

@@ -110,8 +110,8 @@ const List<MemeSearchProfile> memeSearchProfiles = [
   MemeSearchProfile(
     id: 'mu-yaho',
     aliases: ['무야호', 'mu yaho', '무야호 외치는 할아버지'],
-    query: '무야호 최규재 MBC 무한도전 밈',
-    koreanQuery: '무야호 무한도전 최규재',
+    query: '무야호 무한도전 짤',
+    koreanQuery: '무야호 짤',
     anchors: ['무야호', '최규재'],
     cues: ['무야호', '환호', '야호 외침'],
   ),

@@ -58,6 +58,20 @@ class QueryPlan {
   String get naverQuery => alternateNaverQuery ?? providerQuery;
   bool get isKorean => RegExp(r'[가-힣]').hasMatch(words);
 
+  bool matchesRequiredTerm(String evidence, String term) {
+    final normalized = compactMemeText(term);
+    if (evidence.contains(normalized)) return true;
+    for (final tag in MemeCatalog.bundled.tags.values) {
+      final aliases = [tag.id, tag.label, ...tag.aliases];
+      if (aliases.any((alias) => compactMemeText(alias) == normalized)) {
+        return aliases.any(
+          (alias) => evidence.contains(compactMemeText(alias)),
+        );
+      }
+    }
+    return false;
+  }
+
   bool matchesLearnedScene(String text) {
     final required = learnedSceneTerms.length == 1 ? 1 : 2;
     return learnedSceneTerms.where(text.contains).take(required).length ==
@@ -77,7 +91,7 @@ class QueryPlan {
       ...coreTerms,
       ...requiredContext,
       ...tagTerms,
-    ].map(compactMemeText).every(value.contains);
+    ].every((term) => matchesRequiredTerm(value, term));
   }
 
   bool matchesRequiredWebTerms(MemeAsset asset) {
@@ -93,7 +107,7 @@ class QueryPlan {
     return [
       ...tagTerms,
       ...requiredContext,
-    ].every((term) => value.contains(compactMemeText(term)));
+    ].every((term) => matchesRequiredTerm(value, term));
   }
 
   static String _decodedPath(String? url) {
@@ -312,14 +326,9 @@ class QueryPlanner {
       familyId: family?.id,
       memeIntent: memeIntent,
       searchedAt: searchedAt,
-      googleRecentDays:
-          version.period == RetrievalPeriod.recent ||
-              (version.period == null &&
-                  rawTags.isEmpty &&
-                  version.versions.isEmpty &&
-                  (memeIntent?.looksLikeUnregisteredName(phrase) ?? false))
-          ? 30
-          : null,
+      // Names also identify classic character/community memes. An implicit
+      // recent window would hide their original scenes and templates.
+      googleRecentDays: version.period == RetrievalPeriod.recent ? 30 : null,
     );
   }
 

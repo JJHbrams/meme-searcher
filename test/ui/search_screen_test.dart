@@ -45,6 +45,41 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'partial results can be opened while the other provider is pending',
+    (tester) async {
+      final services = _ProgressiveFakeServices();
+      await openApp(tester, services);
+      await tester.enterText(find.byType(TextField).first, 'fast reaction');
+      await tester.tap(find.text('검색'));
+      await tester.pump();
+      const asset = MemeAsset(
+        id: 'first',
+        title: '먼저 도착한 짤',
+        origin: 'seed',
+        bundledAssetPath: 'assets/app-icon.png',
+        format: 'PNG',
+      );
+      services.updates.add(
+        const SearchResponse(
+          assets: [asset],
+          attempts: [],
+          scope: SearchScope.all,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('먼저 도착한 짤'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      await tester.ensureVisible(find.text('먼저 도착한 짤'));
+      await tester.tap(find.text('먼저 도착한 짤'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('복사'), findsOneWidget);
+      await services.updates.close();
+      await tester.pumpAndSettle();
+    },
+  );
+
   for (final previewOnly in [false, true]) {
     testWidgets(
       'web result shows format and copies ${previewOnly ? 'labelled preview' : 'original'} by button and Ctrl+C',
@@ -950,4 +985,12 @@ class _FakeServices implements AppServices {
   Future<void> writeSerpApiKey(String key) async {
     savedKey = key;
   }
+}
+
+class _ProgressiveFakeServices extends _FakeServices
+    implements ProgressiveSearchServices {
+  final updates = StreamController<SearchResponse>();
+  @override
+  Stream<SearchResponse> searchProgressively(SearchRequest request) =>
+      updates.stream;
 }

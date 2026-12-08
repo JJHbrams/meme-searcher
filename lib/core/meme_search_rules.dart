@@ -91,7 +91,9 @@ class MemeSearchIntent {
 
   bool matchesKnownSubject(String value) => _matchesProfile(_tokens(value));
 
-  bool acceptsNaver(MemeAsset asset) => _matchesProfile(_evidence(asset));
+  bool acceptsNaver(MemeAsset asset) => profile == null
+      ? _matchesInput(_evidence(asset))
+      : _matchesProfile(_evidence(asset));
 
   bool matchesExactDialogue(MemeAsset asset) =>
       isUnregisteredKoreanDialogue && _contains(_evidence(asset), subject);
@@ -207,14 +209,29 @@ class MemeSearchIntent {
     final current = trend?.cues.any((cue) => _contains(text, cue)) ?? false;
     final coverage =
         _hostMatches(asset.sourceUrl, _newsHosts) ||
-        (!memeSource && _reportingCues.any((cue) => _contains(text, cue)));
+        (!memeSource &&
+            (_reportingCues.any((cue) => _contains(text, cue)) ||
+                _reportingTitle.hasMatch(_tokens(asset.title))));
     if (coverage) return (scene || generalCue ? 14 : -30) + versionScore;
     if (current && (generalCue || memeSource || scene)) {
       return 105 + versionScore;
     }
+    if (shortVideo)
+      return (scene
+              ? 20
+              : generalCue
+              ? 0
+              : -24) +
+          versionScore;
+    if (memeSource)
+      return (scene
+              ? 90
+              : generalCue
+              ? 70
+              : 55) +
+          versionScore;
     if (scene) return 75 + versionScore;
     if (generalCue) return 48 + versionScore;
-    if (memeSource) return 35 + versionScore;
     if (_portraitCues.any((cue) => _contains(text, cue))) return -45;
     if (shortVideo) return -24 + versionScore;
     return 5 + versionScore;
@@ -295,12 +312,24 @@ class MemeSearchIntent {
 
   static const _shortVideoHosts = {'tiktok.com', 'instagram.com'};
   static const _memeHosts = {
+    'jjalbang.today',
+    'jjalbot.com',
+    'dccon.dcinside.com',
     'tenor.com',
     'giphy.com',
     'imgflip.com',
     'knowyourmeme.com',
   };
   static const _newsHosts = {
+    'khan.co.kr',
+    'nytimes.com',
+    'theatlantic.com',
+    'vox.com',
+    'yna.co.kr',
+    'hani.co.kr',
+    'chosun.com',
+    'hankyung.com',
+    'topstarnews.net',
     'news.naver.com',
     'news.daum.net',
     'apnews.com',
@@ -326,6 +355,9 @@ class MemeSearchIntent {
     '패러디 모음',
     '패러디 총 모음',
   ];
+  static final _reportingTitle = RegExp(
+    r'근황|뜻과 ?유래|밈의 ?유래|외치는 ?이유|신문|뉴스|meme analysis|meme history|art exhibit|anniversary',
+  );
   static const _memeCues = [
     'meme',
     'memes',

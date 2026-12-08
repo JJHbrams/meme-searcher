@@ -210,7 +210,7 @@ class RankingService {
 
   num cheapScore(MemeAsset asset, QueryPlan plan) {
     final text = _compact(
-      '${asset.title} ${asset.sourceUrl ?? ''} ${asset.originalUrl ?? ''}',
+      '${asset.title} ${_path(asset.sourceUrl)} ${_path(asset.originalUrl)}',
     );
     final core = plan.coreTerms
         .map(_compact)
@@ -227,6 +227,37 @@ class RankingService {
     score += context.where((value) => text.contains(value)).length * 7;
     final memeEvidence = plan.memeIntent?.candidateScore(asset) ?? 0;
     score += memeEvidence;
+    if (asset.isWeb) {
+      // Preserve the search engine's image relevance when a community post has
+      // an uninformative title. Transport, file format and source alone must
+      // never turn an unrelated image into a stronger subject match.
+      score += (24 / (1 + asset.originalProviderRank / 4)).round();
+      if (plan.familyId != null) {
+        final exact =
+            core.any(text.contains) ||
+            switch (plan.familyId) {
+              'approved' => const [
+                'approved',
+                'approve',
+                '승인',
+                '도장',
+                'stamp',
+              ].any(text.contains),
+              'coming' => const [
+                '지금간다기다려라',
+                '좋다지금간다',
+                '간다기다려라',
+              ].any(text.contains),
+              'mold-breaker' => const [
+                '틀깨기',
+                '틀깨는',
+                'moldbreaker',
+              ].any(text.contains),
+              _ => false,
+            };
+        if (exact) score += 65;
+      }
+    }
     if (_fromGoogle(asset) &&
         memeEvidence >= 35 &&
         _hasRecentSourceDate(asset.sourceUrl, plan)) {
@@ -244,7 +275,7 @@ class RankingService {
       score += 220 + (asset.visualScore! * 100).round();
     if (plan.filter == MediaFilter.gif) {
       if (asset.motionVerified)
-        score += 110;
+        score += memeEvidence < 0 ? 8 : 60;
       else if (asset.inspectionStatus == 'static')
         score -= 75;
       else if (asset.inspectionStatus == 'unavailable')
@@ -324,8 +355,15 @@ class RankingService {
     return (left.originalUrl ?? '').compareTo(right.originalUrl ?? '');
   }
 
-  static String _compact(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+  static String _compact(String value) => compactMemeText(value);
+
+  static String _path(String? value) {
+    try {
+      return Uri.tryParse(value ?? '')?.pathSegments.join(' ') ?? '';
+    } on FormatException {
+      return '';
+    }
+  }
 
   static bool _commercial(MemeAsset asset) {
     const hosts = [
@@ -344,6 +382,8 @@ class RankingService {
       'gettyimages.com',
       'scholastic.com',
       'scholasticstore.com',
+      'displate.com',
+      'craiyon.com',
     ];
     const terms = ['상품', '도서', '서적', '가격', '쇼핑', '굿즈'];
     final urls = [asset.sourceUrl, asset.originalUrl].whereType<String>();

@@ -177,13 +177,18 @@ class _SearchScreenState extends State<SearchScreen> {
         }
         if (!mounted || serial != _searchSerial) return;
       }
-      final response = await widget.services.search(request);
-      if (!mounted || serial != _searchSerial) return;
-      setState(() {
-        _assets = response.assets;
-        _error = response.error;
-        _searchMessage = response.message;
-      });
+      final services = widget.services;
+      final responses = services is ProgressiveSearchServices
+          ? (services as ProgressiveSearchServices).searchProgressively(request)
+          : Stream.fromFuture(services.search(request));
+      await for (final response in responses) {
+        if (!mounted || serial != _searchSerial) return;
+        setState(() {
+          _assets = response.assets;
+          _error = response.error;
+          _searchMessage = response.message;
+        });
+      }
     } catch (_) {
       if (mounted && serial == _searchSerial) {
         setState(() => _error = '검색을 완료하지 못했어요.');

@@ -34,6 +34,60 @@
     if (!u || /(^|\.)(google\.com|gstatic\.com)$/.test(u.hostname)) return null;
     return u.href;
   };
+  // The rendered grid's jsdata key points to a JSON image tuple in the page's
+  // inline data table. Read that exact row, rather than opening eight previews
+  // one at a time or confusing a related preview with the selected image.
+  const gridItems = () => {
+    const cards = [...document.querySelectorAll('[jsdata*="XZxcdf;"]')].slice(0,80);
+    if (!cards.length) return [];
+    const scripts = [...document.scripts].map(s => s.textContent || '')
+        .filter(s => s.includes('"2003"') && s.length < 3000000);
+    const rows = [], seen = new Set();
+    const readRow = (text, key) => {
+      const marker = JSON.stringify(key) + ':';
+      let start = text.indexOf(marker);
+      if (start < 0) return null;
+      start += marker.length;
+      while (/\s/.test(text[start] || '') && start < text.length) start++;
+      if (text[start] !== '[') return null;
+      let depth = 0, quoted = false, escaped = false;
+      for (let i=start; i<Math.min(text.length,start+100000); i++) {
+        const c=text[i];
+        if (quoted) {
+          if (escaped) escaped=false;
+          else if (c==='\\') escaped=true;
+          else if (c==='"') quoted=false;
+        } else if (c==='"') quoted=true;
+        else if (c==='[' || c==='{') depth++;
+        else if (c===']' || c==='}') {
+          if (--depth===0) {
+            try { return JSON.parse(text.slice(start,i+1)); } catch (_) { return null; }
+          }
+        }
+      }
+      return null;
+    };
+    for (const card of cards) {
+      const token = (card.getAttribute('jsdata') || '').split(/\s+/)
+          .find(s=>s.startsWith('XZxcdf;'))?.split(';');
+      if (!token?.[1] || !token[2]) continue;
+      for (const script of scripts) {
+        let row = readRow(script,token[2]);
+        if (Array.isArray(row?.[1])) row=row[1];
+        if (!Array.isArray(row) || row[1]!==token[1]) continue;
+        const thumb=row[2], image=row[3], source=row[9]?.['2003'];
+        if (!Array.isArray(image) || !Array.isArray(source) ||
+            !(image[1]>0 && image[2]>0) || typeof source[3]!=='string') continue;
+        const original=external(image[0]), link=external(source[2]);
+        if (!original || !link || seen.has(original)) continue;
+        seen.add(original);
+        rows.push({original,link,title:source[3],thumbnail:url(thumb?.[0])?.href || original});
+        break;
+      }
+      if (rows.length>=32) break;
+    }
+    return rows;
+  };
   const visibleCards = () => [...document.images].filter(img => {
     const r = img.getBoundingClientRect();
     return r.width >= 72 && r.height >= 72 && displayed(img) && img.closest('button,[role=button],a');
@@ -41,6 +95,8 @@
   const key = '__memeSnatcherImageResults';
   let state = window[key];
   if (!state) {
+    const structured=gridItems();
+    if (structured.length) return result('results',structured);
     // Explicit result-page messages only. The query, related-search chips and
     // publisher titles can themselves contain "no results".
     const cards = visibleCards();

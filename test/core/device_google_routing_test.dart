@@ -58,6 +58,59 @@ void main() {
   );
 
   test(
+    'progress shows Naver while Google is still pending, then merges it',
+    () async {
+      final google = Completer<DeviceGoogleResult>();
+      final naver = Completer<List<MemeAsset>>();
+      final service = app((_) => google.future, naver: (_) => naver.future);
+      final first = Completer<SearchResponse>();
+      final snapshots = <SearchResponse>[];
+      final finished = service
+          .searchProgressively(
+            const SearchRequest(
+              query: 'community reaction',
+              scope: SearchScope.web,
+            ),
+          )
+          .forEach((snapshot) {
+            snapshots.add(snapshot);
+            if (!first.isCompleted) first.complete(snapshot);
+          });
+      naver.complete(const [
+        MemeAsset(
+          id: 'naver-fast',
+          title: 'community reaction 짤',
+          origin: 'web',
+          format: 'PNG',
+          originalUrl: 'https://example.test/naver.png',
+          engines: ['naver'],
+        ),
+      ]);
+      final early = await first.future.timeout(const Duration(seconds: 2));
+      expect(google.isCompleted, isFalse);
+      expect(early.assets.single.id, 'naver-fast');
+      expect(early.assets.single.submittedQuery, 'community reaction');
+      google.complete(
+        const DeviceGoogleResult(DeviceGoogleStatus.results, [
+          MemeAsset(
+            id: 'google-late',
+            title: 'community reaction',
+            origin: 'web',
+            format: 'PNG',
+            originalUrl: 'https://example.test/google.png',
+            engines: ['google'],
+          ),
+        ]),
+      );
+      await finished;
+      expect(
+        snapshots.last.assets.map((a) => a.id),
+        containsAll(['naver-fast', 'google-late']),
+      );
+    },
+  );
+
+  test(
     'unreadable falls back once when key exists; library-only never routes',
     () async {
       FlutterSecureStorage.setMockInitialValues({'serpapi_api_key': 'k'});

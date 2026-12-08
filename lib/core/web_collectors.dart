@@ -609,10 +609,12 @@ _ConceptDecision _matchConcept(MemeAsset asset, QueryPlan plan) {
   final tags = plan.tagTerms
       .map(compactMemeText)
       .where((term) => term.isNotEmpty);
-  if (tags.isNotEmpty && !tags.every(text.contains)) {
+  if (tags.isNotEmpty &&
+      !tags.every((term) => plan.matchesRequiredTerm(text, term))) {
     return const _ConceptDecision(_ConceptMatch.none, 'tag-miss');
   }
-  if (required.isNotEmpty && !required.every(text.contains)) {
+  if (required.isNotEmpty &&
+      !required.every((term) => plan.matchesRequiredTerm(text, term))) {
     return const _ConceptDecision(_ConceptMatch.none, 'required-context-miss');
   }
   if (plan.learnedSceneTerms.isNotEmpty) {

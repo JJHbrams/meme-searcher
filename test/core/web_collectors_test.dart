@@ -45,6 +45,29 @@ http.Response rpc(
 );
 
 void main() {
+  test(
+    'reaction suffix is not required verbatim in a community post title',
+    () async {
+      const html = '''
+      {"originalUrl":"https://cdn.example/right.png","title":"보기만 해도 능지 떨어지는","link":"https://gall.dcinside.com/board/view/1"}
+      {"originalUrl":"https://cdn.example/wrong.png","title":"카페에서 커피 마시는 짤"}
+    ''';
+      final collector = NaverImageCollector(
+        client: MockClient(
+          (_) async => http.Response(
+            html,
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          ),
+        ),
+      );
+      final results = await collector(
+        QueryPlanner(MemeCatalog.bundled)
+            .plan(const SearchRequest(query: '능지 떨어지는 짤')),
+      );
+      expect(results.map((a) => a.title), ['보기만 해도 능지 떨어지는']);
+    },
+  );
   group('SerpApiMcpCollector', () {
     test(
       'detects quota rejection without exposing provider error text',
